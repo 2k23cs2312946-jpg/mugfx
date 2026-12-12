@@ -33,19 +33,14 @@ These are hard facts about the renderer `mui` must call, not preferences:
 | 12 | `image_from_bytes`, `upload_image` = **whole mip/layer only**; no sub-rect uploads | Atlas pages are updated by re-uploading the **whole page**, once per frame per dirty page. Text pages default to 1024² (1 MB R8) to keep that transfer small. |
 | 13 | `image_from_hardware_buffer_fenced` exists | The future video-surface widget is an `AHardwareBuffer` import — no decode path inside `mui`. |
 
-### 0.2 Constraints taken from the repository's house style
+### 0.2 Constraints taken from the repository's code contract
 
-`AGENTS.md` (repo) and `desktop/AGENTS.md` + `mu_lib/AGENTS.md` (style contract):
+The rules are `mu_lib/AGENTS.md` §1; this document does not restate them. The
+consequences for `mui`:
 
-1. **No unnecessary helper functions** — long, straight-line functions; extract
-   only for two-or-more call sites, callbacks, or separate transforms.
-2. **Few `if` blocks, few null checks** — a failure during setup is fatal where
-   it happens; invariants are `MU_ASSERT` in debug, not runtime ladders.
-3. **Data layout before algorithms** — SoA, IDs over pointers, existence over
-   flags, specialized loops over branchy mega-loops.
-4. **IDs/handles instead of long-lived pointers** — `mui`'s `MuiId` is
+1. **IDs/handles instead of long-lived pointers** — `mui`'s `MuiId` is
    `{index, gen}`, deliberately mirroring `Buffer`/`Image`/`Pipe` in `vk_mobile.h`.
-5. **Reuse `mu_lib` instead of hand-rolling** — arenas, frame allocator, id
+2. **Reuse `mu_lib` instead of hand-rolling** — arenas, frame allocator, id
    pool, SPSC queue, easing, hash tables come from `mu/`; `mui` adds only the
    UI-specific primitives.
 
