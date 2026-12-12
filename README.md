@@ -31,7 +31,7 @@ make shot          # render to a file, no window or display
 make check         # headless end-to-end test of vk.c
 ```
 
-See `desktop/README.md` and `desktop/AGENTS.md` (the C style rules).
+See `desktop/README.md`; the C style rules are in `mu_lib/AGENTS.md`.
 
 ### Mobile
 
@@ -99,8 +99,8 @@ Vendored build-time dependencies stay under `desktop/external/` and
   `mobile/experimental/mg-docs/` for reference only.
 - `mobile/experimental/` holds earlier, non-shipped work (`mu` API, standalone
   barrier/tracker helpers). It is not part of the library build.
-- `AGENTS.md` (repository root) and `desktop/AGENTS.md` describe the C style
-  rules used throughout.
+- `AGENTS.md` (repository root) is the project map; the C style rules used
+  throughout live in `mu_lib/AGENTS.md`.
 # latextemp
 # latextemp
 # latextemp
