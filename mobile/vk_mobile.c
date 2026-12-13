@@ -4977,6 +4977,21 @@ static bool swapchain_create(Gpu *g) {
         if (extent.height > caps.maxImageExtent.height) extent.height = caps.maxImageExtent.height;
     }
     if (!extent.width || !extent.height) { fail(g, "surface has zero extent"); return false; }
+    /* Pre-rotation: request the identity transform so the swapchain keeps the
+     * surface's native extent and the app rotates in its own vertex shader.
+     * Asking for caps.currentTransform instead makes the driver pre-rotate the
+     * images, i.e. the framebuffer comes back in display space while the app is
+     * still told it must pre-rotate -- on a portrait panel with a landscape
+     * window that presents as a black or transposed frame. */
+    VkSurfaceTransformFlagBitsKHR transform = caps.currentTransform;
+    if (g->pre_rotate && (caps.supportedTransforms & VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR)) {
+        transform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
+        if (caps.currentTransform & (VK_SURFACE_TRANSFORM_ROTATE_90_BIT_KHR |
+                                     VK_SURFACE_TRANSFORM_ROTATE_270_BIT_KHR)) {
+            VkExtent2D rotated = { extent.height, extent.width };
+            extent = rotated;
+        }
+    }
     VkPresentModeKHR mode = VK_PRESENT_MODE_FIFO_KHR;
     if (!g->vsync) {
         count = 0;
@@ -4995,8 +5010,6 @@ static bool swapchain_create(Gpu *g) {
         uint32_t bits = caps.supportedCompositeAlpha;
         alpha = (VkCompositeAlphaFlagBitsKHR)(bits & (~bits + 1u));
     }
-    VkSurfaceTransformFlagBitsKHR transform = (!g->pre_rotate && (caps.supportedTransforms & VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR))
-        ? VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR : caps.currentTransform;
     VkImageUsageFlags usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
         (caps.supportedUsageFlags & (VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT));
     /* Retire the previous swapchain through oldSwapchain instead of dropping it.
@@ -5082,7 +5095,11 @@ static bool swapchain_create(Gpu *g) {
             fail(g, "presentation semaphore creation failed"); swapchain_release(g); return false;
         }
     }
-    g->info.width = extent.width; g->info.height = extent.height; g->swap_transform = transform;
+    g->info.width = extent.width; g->info.height = extent.height;
+    /* frame_transform() reports the rotation the app must apply, so it stays the
+     * display rotation even when the swapchain itself is not pre-rotated. */
+    g->swap_transform = (g->pre_rotate && transform == VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR)
+        ? caps.currentTransform : VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
     if (!resize_frame_images(g)) { swapchain_release(g); return false; }
     return true;
 }
