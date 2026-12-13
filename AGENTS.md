@@ -39,6 +39,17 @@ never as required background.
   this file or in a subdirectory.
 - Project-specific invariants belong below, not a copy of the rules.
 
+## Token/cache discipline (ponytail + caveman for agents)
+
+- **Grep headings, read line ranges.** Never cat/read `mu_lib/AGENTS.md`
+  (~44K tokens), `dodnotes.txt` (~34K) or `PERF_PROOFS.md` whole.
+- **Batch independent reads/tool calls in one block;** do not re-read a
+  loaded section per subtask. Keep the static core (this file's router,
+  §0–§1) early and unchanged so prompt caching hits; volatile numbers and
+  logs go last in reports, never pasted into instruction files.
+- **Minimal diffs, terse reports.** Output tokens cost the most: completion
+  line only (§15 PROCESS), no prose replay of docs already loaded.
+
 ## Project-specific invariants
 
 - **Desktop** is Vulkan 1.3 with the X11/Wayland GLFW platform layer.
