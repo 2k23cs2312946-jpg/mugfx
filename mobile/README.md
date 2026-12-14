@@ -21,10 +21,10 @@ shader descriptor ABI, ownership rules and device limits, and
 ## Build
 
 ```sh
-make               # libvk_mobile.a  (vk_mobile.o + pass_cache.o)
+make               # build/libvk_mobile.a  (vk_mobile.o + pass_cache.o)
 make syntax        # compile with -Werror, no link
 make test          # pass-cache self-test (no device)
-make reflect       # optional libvk_mobile_reflect.a, with runtime shader checks
+make reflect       # optional build/libvk_mobile_reflect.a, with runtime shader checks
 make smoke         # vk_mobile smoke test (needs a Vulkan loader + device)
 ```
 

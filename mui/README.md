@@ -29,7 +29,7 @@ Desktop builds need Vulkan, GLFW and FreeType 2 (`freetype2` from pkg-config).
 
 ```sh
 make -C mui syntax                  # -std=c17 -Wall -Wextra -Werror check across all TUs
-make -C mui -j4                     # builds ../mobile/libvk_mobile.a, libmui.a, and gallery
+make -C mui -j4                     # builds ../mobile/build/libvk_mobile.a, build/libmui.a, and gallery
 make -C mui test                    # builds and runs tests/test_mui.c (9 suites)
 make -C mui shaders                 # regenerates src/internal/mui_shaders_spv.h via glslangValidator
 make -C mui MUI_WITH_SHAPING=0      # zero-FreeType build using built-in 5x7 ASCII rasterizer

@@ -1,12 +1,13 @@
-# Builds ./toon (the demo in main.c) and ./smoke (tests/smoke.c, a headless
-# end-to-end check of vk.c).
+# Builds build/toon (the demo in main.c) and build/smoke (tests/smoke.c, a
+# headless end-to-end check of vk.c). Every binary lands in build/ so nothing
+# compiled can be committed by accident.
 #
-#   make              ./toon for X11
-#   make WAYLAND=1    ./toon for Wayland only: no X11 code is compiled, and
+#   make              build/toon for X11
+#   make WAYLAND=1    build/toon for Wayland only: no X11 code is compiled, and
 #                     libdecor is never loaded
-#   make run          ./toon in a window
-#   make shot         ./toon --shot toon.png, no window needed
-#   make check        builds ./smoke and runs it twice on whatever Vulkan device
+#   make run          build/toon in a window
+#   make shot         build/toon --shot toon.png, no window needed
+#   make check        builds build/smoke and runs it twice on whatever Vulkan device
 #                     is there: once from nothing, once from the pipeline cache file
 #
 # WAYLAND=1 goes with every make command, or is exported once. Changing it
@@ -60,7 +61,7 @@ GLFW_OBJ := $(GLFW_SRC:%=build/glfw/%.o)
 EXAMPLES := stylized_fantasy atmospheric_minimalism illustrative_nature painterly_fantasy geometric_diorama soft_stylized ligne_claire mushroom_diorama soft_water infinite_landscape snow_world squishy_creatures
 EXAMPLE_BINS := $(EXAMPLES:%=build/examples/%)
 
-all: toon
+all: build/toon
 
 examples: $(EXAMPLE_BINS)
 
@@ -70,13 +71,13 @@ build/examples/%: examples/%.c examples/showcase_app.h build/platform.o build/fg
 build/examples:
 	mkdir -p $@
 
-toon: build/main.o build/platform.o build/fg.o build/vk.o build/mu.o $(GLFW_OBJ)
+build/toon: build/main.o build/platform.o build/fg.o build/vk.o build/mu.o $(GLFW_OBJ)
 	$(CC) $^ -o $@ $(LIBS)
 
-smoke: build/smoke.o build/fg.o build/vk.o build/mu.o
+build/smoke: build/smoke.o build/fg.o build/vk.o build/mu.o
 	$(CC) $^ -o $@ $(LIBS)
 
-fg_test: build/fg_test.o build/fg.o build/vk.o build/mu.o
+build/fg_test: build/fg_test.o build/fg.o build/vk.o build/mu.o
 	$(CC) $^ -o $@ $(LIBS)
 
 build/main.o: main.c Makefile | build
@@ -125,22 +126,22 @@ build/window-system: FORCE | build
 build build/glfw build/wayland:
 	mkdir -p $@
 
-run: toon
-	./toon
+run: build/toon
+	./build/toon
 
-shot: toon
-	./toon --shot toon.png
+shot: build/toon
+	./build/toon --shot toon.png
 
 # Twice, on a cache directory of its own: the first run compiles every pipeline
 # and leaves the pipeline cache file, the second run starts from that file.
-check: smoke
+check: build/smoke
 	rm -rf build/cache
-	XDG_CACHE_HOME="$(CURDIR)/build/cache" ./smoke
+	XDG_CACHE_HOME="$(CURDIR)/build/cache" ./build/smoke
 	test -s build/cache/smoke/pipelines-*.bin
-	XDG_CACHE_HOME="$(CURDIR)/build/cache" ./smoke
+	XDG_CACHE_HOME="$(CURDIR)/build/cache" ./build/smoke
 
 clean:
-	rm -rf build toon smoke
+	rm -rf build
 
 FORCE:
 
