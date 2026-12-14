@@ -1178,6 +1178,30 @@ MuiImage mui_image_from_bytes(MuiCtx *ui, uint32_t w, uint32_t h,
     return (MuiImage){ idx, is->gen };
 }
 
+bool mui_image_update_bytes(MuiCtx *ui, MuiImage image, uint32_t w, uint32_t h,
+                            const void *rgba) {
+    if (!ui || !rgba || !w || !h || !image.index || image.index >= ui->render.images.cap)
+        return false;
+    MuiImageSlot *is = &ui->render.images.slots[image.index];
+    if (!(is->gen & 1) || image.gen != is->gen || !is->owned) return false;
+    size_t n = (size_t)w * h * 4;
+    if (is->w != (uint16_t)w || is->h != (uint16_t)h) {
+        if (HANDLE_VALID(is->gpu)) {
+            image_destroy(ui->gpu, is->gpu);
+            is->gpu = IMAGE_NIL;
+        }
+        is->w = (uint16_t)w;
+        is->h = (uint16_t)h;
+        free(is->staging);
+        is->staging = malloc(n);
+    } else if (!is->staging) {
+        is->staging = malloc(n);
+    }
+    if (!is->staging) abort();
+    memcpy(is->staging, rgba, n);
+    return true;
+}
+
 MuiImage mui_image_from_ahb(MuiCtx *ui, void *ahb, int acquire_fence_fd) {
     if (!ahb) return (MuiImage){ 0, 0 };
     Image gpu = image_from_hardware_buffer_fenced(ui->gpu, ahb, "mui_ahb",

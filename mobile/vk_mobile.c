@@ -363,7 +363,7 @@ struct Gpu {
     bool async_frames;
     Image swap_images[16];
     uint32_t swap_count, swap_index;
-    VkSurfaceTransformFlagBitsKHR swap_transform;
+    VkSurfaceTransformFlagBitsKHR swap_transform, surface_transform;
     bool swapchain_stale;
     bool frame_active, surface_enabled, swapchain_enabled, vsync, pre_rotate;
     bool prefer_srgb_swapchain, swapchain_maintenance1;
@@ -4986,11 +4986,6 @@ static bool swapchain_create(Gpu *g) {
     VkSurfaceTransformFlagBitsKHR transform = caps.currentTransform;
     if (g->pre_rotate && (caps.supportedTransforms & VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR)) {
         transform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
-        if (caps.currentTransform & (VK_SURFACE_TRANSFORM_ROTATE_90_BIT_KHR |
-                                     VK_SURFACE_TRANSFORM_ROTATE_270_BIT_KHR)) {
-            VkExtent2D rotated = { extent.height, extent.width };
-            extent = rotated;
-        }
     }
     VkPresentModeKHR mode = VK_PRESENT_MODE_FIFO_KHR;
     if (!g->vsync) {
@@ -5095,10 +5090,13 @@ static bool swapchain_create(Gpu *g) {
             fail(g, "presentation semaphore creation failed"); swapchain_release(g); return false;
         }
     }
+    uint32_t win_w = g->info.width, win_h = g->info.height;
     g->info.width = extent.width; g->info.height = extent.height;
-    /* frame_transform() reports the rotation the app must apply, so it stays the
-     * display rotation even when the swapchain itself is not pre-rotated. */
-    g->swap_transform = (g->pre_rotate && transform == VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR)
+    g->surface_transform = caps.currentTransform;
+    /* frame_transform() reports the rotation the app must apply when the
+     * swapchain extent is not already in window orientation. */
+    bool extent_matches_window = (win_w > 0 && win_h > 0 && extent.width == win_w && extent.height == win_h);
+    g->swap_transform = (g->pre_rotate && transform == VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR && !extent_matches_window)
         ? caps.currentTransform : VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
     if (!resize_frame_images(g)) { swapchain_release(g); return false; }
     return true;
@@ -5143,7 +5141,7 @@ bool frame_begin(Gpu *g) {
         if (vkGetPhysicalDeviceSurfaceCapabilitiesKHR(g->physical, g->surface, &caps) == VK_SUCCESS) {
             bool extent_differs = caps.currentExtent.width != UINT32_MAX &&
                 (caps.currentExtent.width != g->info.width || caps.currentExtent.height != g->info.height);
-            bool transform_differs = g->pre_rotate && caps.currentTransform != g->swap_transform;
+            bool transform_differs = g->pre_rotate && caps.currentTransform != g->surface_transform;
             if ((extent_differs || transform_differs) && !swapchain_create(g)) return false;
         }
     }

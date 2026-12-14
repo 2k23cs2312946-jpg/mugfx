@@ -357,10 +357,14 @@ static int showcase_run(int argc, char **argv, const ShowcaseConfig *cfg,
         FgImage fg_col   = fg_import(fg, targets[T_COL]);
         FgImage fg_aux   = fg_import(fg, targets[T_AUX]);
         FgImage fg_id    = fg_import(fg, targets[T_ID]);
-        FgImage fg_msc   = fg_import(fg, targets[msaa > 1 ? T_MS_COL : T_COL]);
-        FgImage fg_msa   = fg_import(fg, targets[msaa > 1 ? T_MS_AUX : T_AUX]);
-        FgImage fg_msi   = fg_import(fg, targets[msaa > 1 ? T_MS_ID  : T_ID]);
-        FgImage fg_dep   = fg_import(fg, targets[T_DEPTH]);
+        /* Attachment-only targets must not retire into a sampled layout: they
+         * have no IMG_SAMPLED usage, so fg_import()'s default final layout
+         * violates VUID-VkImageMemoryBarrier2-newLayout-01211. main.c imports
+         * them the same way. */
+        FgImage fg_msc   = msaa > 1 ? fg_import_ex(fg, targets[T_MS_COL], VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, false) : fg_col;
+        FgImage fg_msa   = msaa > 1 ? fg_import_ex(fg, targets[T_MS_AUX], VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, false) : fg_aux;
+        FgImage fg_msi   = msaa > 1 ? fg_import_ex(fg, targets[T_MS_ID],  VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, false) : fg_id;
+        FgImage fg_dep   = fg_import_ex(fg, targets[T_DEPTH], VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL, true);
         FgImage fg_blm   = fg_import(fg, bloom);
         FgImage fg_dp    = fg_import(fg, dof_prep);
         FgImage fg_db    = fg_import(fg, dof_blur);

@@ -116,7 +116,14 @@ mu_audio_start_device(&audio);
 /* control thread only: */
 mu_audio_play_desc desc = { asset_handle, 0.7f, 0.0f, 1.0f, 0u, 0u, 64u };
 mu_audio_play(&audio, &desc, &voice);
-/* shutdown: */ mu_audio_shutdown(&audio);
+/* capture (mic -> SPSC ring -> worker thread): */
+static float cap_ring[16384];
+static mu_audio_capture cap;
+mu_audio_capture_config ccfg = { 48000u, 1u, MU_AUDIO_INPUT_UNPROCESSED, 8.0f };
+mu_audio_capture_init_static(&cap, &ccfg, cap_ring, 16384u);
+mu_audio_capture_start(&cap);
+uint32_t n = mu_audio_capture_read(&cap, buf, 1024u);
+/* shutdown: */ mu_audio_capture_shutdown(&cap); mu_audio_shutdown(&audio);
 ```
 
 ## Stack
@@ -221,15 +228,14 @@ JNI entry points you own — more control, more maintenance.
   via `mu_audio_play` with `mu_weak_handle` voices.
 - Unload is deferred: `mu_audio_asset_unload` → `mu_audio_collect` regularly.
   Full command queue returns `MU_AUDIO_COMMAND_QUEUE_FULL` — coalesce, never spin.
-- **Capture gap:** mu_audio is playback-only today (`ma_device_type_playback`).
-  Tuner/mic features need a capture or duplex path — add it as its own module
-  feeding a `mu_spsc_queue`, pitch-detect on a worker thread, publish result
-  as an atomic float. Never run pitch analysis in the audio callback.
+- **Capture & Android mic checklist:** Use `mu_audio_capture` (`mu_audio_capture_init_static` / `_start` / `_read` / `_shutdown`), which wraps miniaudio capture + lock-free `mu_spsc`. On Android:
+  1. Add `android.permission.RECORD_AUDIO` to `AndroidManifest.xml` AND request it at runtime via JNI (`checkSelfPermission` / `requestPermissions`) when on `NativeActivity`.
+  2. Set `.preset = MU_AUDIO_INPUT_UNPROCESSED` for acoustic/musical analysis (avoids OEM speech noise-suppression), and `.gain = 8.0f` (~`+18 dB`) to compensate for Android's uncalibrated ~`-20 dB` unprocessed ADC headroom.
+  3. Verify `AudioIn` stream state and `Audio source: 9 (AUDIO_SOURCE_UNPROCESSED)` on-device with `adb shell dumpsys media.audio_flinger`.
 
 ### Pattern: audio-centric app
 
-- UI: mui retained tree. Custom widget for tuner needle + waveform (dirty-only
-  repaint, custom-widget recipe in DESIGN §5.3).
+- UI: mui retained tree. Use `mui_insets_dp(ui)` when computing root/edge padding (`mui_root` already pads by `insets`, so don't double-count). For live spectrograms/heatmaps, upload a texture once (`mui_image_from_bytes`), update pixels via `mui_image_update_bytes()`, and paint 1 quad (`mui_paint_image`) + `mui_invalidate(ui, id, MUI_DIRTY_PAINT)`. Theme tokens live in `mui_style.h`: `MUI_T_BG`, `MUI_T_SURFACE`, `MUI_T_SURFACE_VARIANT`, `MUI_T_OUTLINE`, `MUI_T_OUTLINE_SUBTLE`, `MUI_T_PRIMARY`, `MUI_T_ON_PRIMARY`, `MUI_T_ON_SURFACE`, `MUI_T_ON_SURFACE_VARIANT`.
 - Sound: pre-render looped/sample PCM assets at init; play/loop via
   mu_audio voices/groups. No decoding or allocation per frame.
 - Tuner: capture → SPSC ring → YIN/autocorr worker (mu_lib SIMD/DOD rules) →

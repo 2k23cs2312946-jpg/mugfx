@@ -110,5 +110,6 @@ float    mui_scale(struct MuiCtx *ui);
  * these automatically. Usually set internally -- exposed for tests. */
 void mui_set_insets(struct MuiCtx *ui, MuiInsets insets);
 MuiInsets mui_insets(struct MuiCtx *ui);
+MuiInsets mui_insets_dp(struct MuiCtx *ui);
 
 #endif /* MUI_LAYOUT_H */

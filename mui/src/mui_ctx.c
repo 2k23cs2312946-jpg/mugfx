@@ -233,6 +233,8 @@ void mui_paint(MuiCtx *ui) {
     mui_paint_build(ui);
     ui->stats.ms_paint = (float)((now_s() - t0) * 1e3);
     ui->stats.paint_builds++;
+    for (uint32_t i = 0; i < ui->order_count; ++i)
+        ui->flags[ui->order[i].index] &= ~MUI_FLAG_DIRTY_PAINT;
     ui->dirty[2] = 0;
 }
 

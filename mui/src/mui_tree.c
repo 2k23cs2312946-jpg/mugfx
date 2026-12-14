@@ -343,6 +343,17 @@ void mui_set_insets(MuiCtx *ui, MuiInsets insets) {
 
 MuiInsets mui_insets(MuiCtx *ui) { return ui->insets; }
 
+MuiInsets mui_insets_dp(MuiCtx *ui) {
+    if (!ui) return (MuiInsets){ 0 };
+    float sc = ui->scale > 0.0f ? ui->scale : 1.0f;
+    return (MuiInsets){
+        ui->insets.left   / sc,
+        ui->insets.top    / sc,
+        ui->insets.right  / sc,
+        ui->insets.bottom / sc,
+    };
+}
+
 float mui_scale(MuiCtx *ui) { return ui->scale; }
 
 void mui_root_size_px(MuiCtx *ui, float *w, float *h) {
