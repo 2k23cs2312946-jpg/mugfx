@@ -235,6 +235,9 @@ void mui_text_buffer_clear(MuiTextBuffer *buf);
  * fmt must be FMT_RGBA8_UNORM (v1). */
 MuiImage mui_image_from_bytes(MuiCtx *ui, uint32_t w, uint32_t h,
                               const void *rgba, const char *name);
+/* Replaces an image's RGBA8 pixels (re-uploading on next mui_render). */
+bool     mui_image_update_bytes(MuiCtx *ui, MuiImage image, uint32_t w, uint32_t h,
+                                const void *rgba);
 /* Zero-copy AHardwareBuffer import (borrowed until mui_image_release). */
 MuiImage mui_image_from_ahb(MuiCtx *ui, void *ahb, int acquire_fence_fd);
 void     mui_image_release(MuiCtx *ui, MuiImage image);
