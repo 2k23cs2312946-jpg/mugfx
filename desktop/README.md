@@ -12,15 +12,15 @@ Linux with X11 or Wayland, a C11 compiler and `make`. Vulkan is loaded at run
 time through volk and GLFW is built from `external/glfw`, so nothing else is
 linked.
 
-    make              # ./toon for X11
-    make WAYLAND=1    # ./toon for Wayland only, without libdecor
+    make              # build/toon for X11
+    make WAYLAND=1    # build/toon for Wayland only, without libdecor
     make run          # window
-    make shot         # ./toon --shot toon.png, no window or display needed
+    make shot         # build/toon --shot toon.png, no window or display needed
     make check        # builds ./smoke, an end-to-end test of vk.c, and runs it twice
 
 Run from the repository root: shaders are found by relative path.
 
-    ./toon [--shot out.png] [--width N] [--height N] [--msaa 1|2|4|8] [--frames N]
+    ./build/toon [--shot out.png] [--width N] [--height N] [--msaa 1|2|4|8] [--frames N]
            [--orbit DEG] [--elevation DEG] [--seconds N] [--validate 0|1] [--stats 0|1]
 
 In the window: drag or arrow keys orbit, `O` ink lines, `B` bloom, `H` hatching,
@@ -40,7 +40,7 @@ In the window: drag or arrow keys orbit, `O` ink lines, `B` bloom, `H` hatching,
 
 ### X11 or Wayland
 
-`./toon` is built for one window system. `WAYLAND=1` picks Wayland, and has to
+`build/toon` is built for one window system. `WAYLAND=1` picks Wayland, and has to
 go with every `make` command (or `export WAYLAND=1` once): a `make` without it
 rebuilds for X11. It sets two compile flags:
 
@@ -195,7 +195,7 @@ On Mesa lavapipe 25.0 (a CPU Vulkan driver), with gcc 14 and clang, under two
 validation layers: Debian's 1.4.309 and the Vulkan SDK's 1.4.363.1
 (`VK_LAYER_PATH=<sdk>/x86_64/share/vulkan/explicit_layer.d`).
 
-- `./smoke` and `./toon --shot`, with the validation layer and with
+- `build/smoke` and `build/toon --shot`, with the validation layer and with
   synchronization validation: no errors. The extended-dynamic-state path and
   the `MU_NO_EDS3=1` fallback give the same image, byte for byte.
 - What that silence covers. Synchronization validation is on in those runs: a
@@ -205,7 +205,7 @@ validation layers: Debian's 1.4.309 and the Vulkan SDK's 1.4.363.1
   reported by neither layer, with or without GPU-assisted validation (both
   were planted). For those the test is the picture, and lavapipe draws the
   right picture whether layouts and barriers are right or not.
-- `./toon` in an X11 window under Xvfb, driven with xdotool: resizes, keys
+- `build/toon` in an X11 window under Xvfb, driven with xdotool: resizes, keys
   (tapped, held, and held while the window loses focus), mouse orbit, `F2`,
   `Esc`, the close button: no errors. Only this run shows how the present
   semaphores are used, and only a layer from SDK 1.4.313 on checks it. An older

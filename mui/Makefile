@@ -40,11 +40,14 @@ LIBS    := $(TEXTLIBS) -lvulkan -lglfw -lm
 CORE_SRCS := $(wildcard src/mui_*.c)
 PLAT_SRC  := src/platform/mui_glfw.c
 HEADERS   := $(wildcard include/mui/*.h) $(wildcard src/internal/*.h)
-VK_LIB    := $(ROOT)/mobile/libvk_mobile.a
+VK_LIB    := $(ROOT)/mobile/build/libvk_mobile.a
+
+BUILD_DIR := build
+OBJS      := $(patsubst src/%.c,$(BUILD_DIR)/%.o,$(CORE_SRCS) $(PLAT_SRC))
 
 .PHONY: all syntax shaders test clean run
 
-all: gallery
+all: $(BUILD_DIR)/gallery
 
 syntax:
 	@for f in $(CORE_SRCS) $(PLAT_SRC) src/platform/mui_android.c examples/gallery.c tests/test_mui.c; do \
@@ -63,29 +66,28 @@ emit=lambda n,p:"static const uint32_t "+n+"[] = {\n"+"\n".join("    "+", ".join
 open("src/internal/mui_shaders_spv.h","w").write("/* Generated via glslangValidator. */\n#ifndef MUI_SHADERS_SPV_H\n#define MUI_SHADERS_SPV_H\n#include <stdint.h>\n\n"+emit("mui_ui_vert_spv","/tmp/mui_ui.vert.spv")+"\n\n"+emit("mui_ui_frag_spv","/tmp/mui_ui.frag.spv")+"\n\n#endif\n")'
 
 $(VK_LIB):
-	$(MAKE) -C $(ROOT)/mobile libvk_mobile.a
-
-BUILD_DIR := build
-OBJS      := $(patsubst src/%.c,$(BUILD_DIR)/%.o,$(CORE_SRCS) $(PLAT_SRC))
+	$(MAKE) -C $(ROOT)/mobile build/libvk_mobile.a
 
 $(BUILD_DIR)/%.o: src/%.c $(HEADERS)
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -c $< -o $@
 
-libmui.a: $(OBJS)
+# Every build product lands in $(BUILD_DIR) so nothing compiled can be
+# committed by accident.
+$(BUILD_DIR)/libmui.a: $(OBJS)
 	$(AR) rcs $@ $^
 
-gallery: examples/gallery.c libmui.a $(VK_LIB) $(HEADERS)
-	$(CC) $(CFLAGS) -o $@ $< libmui.a $(VK_LIB) $(LIBS)
+$(BUILD_DIR)/gallery: examples/gallery.c $(BUILD_DIR)/libmui.a $(VK_LIB) $(HEADERS)
+	$(CC) $(CFLAGS) -o $@ $< $(BUILD_DIR)/libmui.a $(VK_LIB) $(LIBS)
 
-test_mui: tests/test_mui.c libmui.a $(VK_LIB) $(HEADERS)
-	$(CC) $(CFLAGS) -o $@ $< libmui.a $(VK_LIB) $(LIBS)
+$(BUILD_DIR)/test_mui: tests/test_mui.c $(BUILD_DIR)/libmui.a $(VK_LIB) $(HEADERS)
+	$(CC) $(CFLAGS) -o $@ $< $(BUILD_DIR)/libmui.a $(VK_LIB) $(LIBS)
 
-test: test_mui
-	./test_mui
+test: $(BUILD_DIR)/test_mui
+	./$(BUILD_DIR)/test_mui
 
-run: gallery
-	./gallery
+run: $(BUILD_DIR)/gallery
+	./$(BUILD_DIR)/gallery
 
 clean:
-	rm -rf $(BUILD_DIR) libmui.a gallery test_mui src/*.o src/platform/*.o examples/*.o tests/*.o
+	rm -rf $(BUILD_DIR) src/*.o src/platform/*.o examples/*.o tests/*.o

@@ -1,49 +1,59 @@
-# Android SDK / AVD cache (user-local tooling, not source)
-.android/
+# ---- Never commit binaries or build products -------------------------------
+# Everything the compilers, linkers and shader compilers emit lands in a
+# build/ directory (see the Makefiles) or matches one of these patterns.
+# Vendored third-party trees (desktop/external/, mobile/external/) are exempt
+# in practice: nothing in them is compiled into this repo's build outputs.
 
-# Build products
-desktop/build/
+# Objects, archives, shared libraries, executables
+*.o
+*.obj
+*.a
+*.lib
+*.so
+*.so.*
+*.dylib
+*.dll
+*.exe
+*.out
+
+# Compiled shaders (regenerated from *.slang / glslangValidator at build time)
+*.spv
+
+# Any directory named build/ is a build directory, wherever it appears
+build/
+
+# ---- Per-target leftovers the Makefiles no longer write, but be safe -------
 desktop/a.out
 desktop/toon
+desktop/smoke
+desktop/fg_test
+desktop/game
 desktop/toon_shot.png
 desktop/tests/smoke.png
-mobile/build/
 mobile/*.o
 mobile/*.a
 mobile/pc_test
 mobile/smoke
-
-# Packaged artifacts
-*.apk
-*.idsig
-
-# Mobile scratch / research working files
-mobile/.freebuff/
-mobile/.scratch/
-
-# Mesa is a separate upstream project with its own git; keep it out of this repo.
-mesa/
-
-# Editors
-.*.sw[a-z]
-*~
-
-# Stray system file (not part of the project)
-.sudo_as_admin_successful
-
-# mui build outputs
-mui/build/
 mui/gallery
 mui/libmui.a
 mui/test_mui
 mui/src/*.o
 mui/src/platform/*.o
 
-# mu_lib perf test binaries
-desktop/../mu_lib/perf_test/bench_fast_math
-desktop/../mu_lib/perf_test/test_alloc_stats
-desktop/../mu_lib/perf_test/test_fast_math
-desktop/../mu_lib/perf_test/test_malloc_count
-desktop/../mu_lib/perf_test/test_spatial_hash2
+# ---- Packaged artifacts -----------------------------------------------------
+*.apk
+*.idsig
+
+# ---- Mobile scratch / research working files --------------------------------
+mobile/.freebuff/
+mobile/.scratch/
+
+# Mesa is a separate upstream project with its own git; keep it out of this repo.
+mesa/
+
+# ---- Editors / system -------------------------------------------------------
+.*.sw[a-z]
+*~
 __pycache__/
 *.pyc
+.sudo_as_admin_successful

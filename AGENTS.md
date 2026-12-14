@@ -64,8 +64,8 @@ never as required background.
 
 | Target | Directory | What it is | Build |
 |--------|-----------|------------|-------|
-| desktop | `desktop/` | Vulkan 1.3 layer (`vk.h`/`vk.c`), GLFW platform, toon demo | `make` → `./desktop/toon` |
-| mobile | `mobile/` | `vk_mobile`, a mobile-first Vulkan API plus regression tests | `make TARGET=mobile` → `mobile/libvk_mobile.a` |
+| desktop | `desktop/` | Vulkan 1.3 layer (`vk.h`/`vk.c`), GLFW platform, toon demo | `make` → `desktop/build/toon` |
+| mobile | `mobile/` | `vk_mobile`, a mobile-first Vulkan API plus regression tests | `make TARGET=mobile` → `mobile/build/libvk_mobile.a` |
 | UI toolkit | `mui/` | Retained-mode UI on `vk_mobile`, gallery and tests | `make -C mui` |
 
 ```sh
@@ -77,13 +77,13 @@ make run             # open a window
 make shot            # render to a file, no window or display
 make check           # headless end-to-end test of vk.c
 
-make TARGET=mobile             # mobile/libvk_mobile.a
+make TARGET=mobile             # mobile/build/libvk_mobile.a
 make -C mobile syntax          # compile with -Werror, no link
 make -C mobile test            # pass-cache self-test, no device
 make -C mobile smoke           # vk_mobile smoke test (needs a Vulkan device)
 bash mobile/tests/run_all.sh   # full regression suite (needs a Vulkan device)
 
-make -C mui                    # libmui.a + gallery
+make -C mui                    # build/libmui.a + gallery (in mui/build/)
 make -C mui test               # subsystem and Vulkan validation suites
 make -C mui syntax             # headers and all translation units with -Werror
 ```

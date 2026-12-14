@@ -4,8 +4,8 @@
 
 | Target | Directory | What it is | Build |
 |--------|-----------|------------|-------|
-| **desktop** | `desktop/` | A Vulkan 1.3 layer (`vk.h`/`vk.c`) with an X11/Wayland GLFW platform layer and a toon demo. | `make` → `./desktop/toon` |
-| **mobile** | `mobile/` | `vk_mobile`, a mobile-first Vulkan API (`vk_mobile.h`/`vk_mobile.c`) plus regression tests. | `make TARGET=mobile` → `mobile/libvk_mobile.a` |
+| **desktop** | `desktop/` | A Vulkan 1.3 layer (`vk.h`/`vk.c`) with an X11/Wayland GLFW platform layer and a toon demo. | `make` → `desktop/build/toon` |
+| **mobile** | `mobile/` | `vk_mobile`, a mobile-first Vulkan API (`vk_mobile.h`/`vk_mobile.c`) plus regression tests. | `make TARGET=mobile` → `mobile/build/libvk_mobile.a` |
 | **UI toolkit** | `mui/` | Optional retained-mode UI toolkit built on `vk_mobile`, with a gallery example and tests. | `make -C mui` |
 | **example** | `desktop/main.c`, `mui/examples/` | The only demos kept in this repository. | see above |
 
@@ -24,8 +24,8 @@ git submodule update --init --recursive
 ### Desktop
 
 ```sh
-make               # ./desktop/toon, X11
-make WAYLAND=1     # ./desktop/toon, Wayland only
+make               # desktop/build/toon, X11
+make WAYLAND=1     # desktop/build/toon, Wayland only
 make run           # open a window
 make shot          # render to a file, no window or display
 make check         # headless end-to-end test of vk.c
@@ -36,7 +36,7 @@ See `desktop/README.md`; the C style rules are in `mu_lib/AGENTS.md`.
 ### Mobile
 
 ```sh
-make TARGET=mobile             # mobile/libvk_mobile.a
+make TARGET=mobile             # mobile/build/libvk_mobile.a
 make -C mobile syntax          # compile with -Werror, no link
 make -C mobile test            # pass-cache self-test (no device)
 make -C mobile smoke           # vk_mobile smoke test (needs a Vulkan device)
@@ -52,7 +52,7 @@ validation coverage and limitations.
 ### mui
 
 ```sh
-make -C mui            # libmui.a + gallery
+make -C mui            # build/libmui.a + gallery (in mui/build/)
 make -C mui test       # subsystem and Vulkan validation suites
 make -C mui syntax     # headers and all translation units with -Werror
 ```
@@ -77,7 +77,7 @@ cc -std=c11 -O2 -Wall -Wextra -Werror \
   -lvulkan -lm
 ```
 
-Or build `mugfx/mobile/libvk_mobile.a` once and link it. For the desktop
+Or build `mugfx/mobile/build/libvk_mobile.a` once and link it. For the desktop
 backend, include `desktop/vk.h` and compile `desktop/vk.c` with a
 `platform.h` implementation, or use `desktop/platform.c` with GLFW.
 

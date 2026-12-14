@@ -2,7 +2,7 @@
 # pass_cache.o is an independent sketch, retained in the archive for compatibility;
 # vk_mobile.c implements the caches used by the backend.
 #
-#   make          libvk_mobile.a  (vk_mobile.o + pass_cache.o)
+#   make          build/libvk_mobile.a  (vk_mobile.o + pass_cache.o)
 #   make syntax   compile everything with -Werror, no link
 #   make pc_test  pass-cache self-test (no device, no Vulkan calls)
 #   make smoke    vk_mobile smoke test (needs a Vulkan loader + device at run time)
@@ -10,7 +10,7 @@
 #   make clean
 #
 # No Android NDK is needed. vk_mobile is plain C: compile vk_mobile.c and
-# pass_cache.c into your app, or link libvk_mobile.a and include vk_mobile.h.
+# pass_cache.c into your app, or link build/libvk_mobile.a and include vk_mobile.h.
 #
 # Dependencies: the Vulkan headers in ../desktop/external/vulkan/include and
 # mu_lib's arena headers in ../mu_lib.
@@ -26,7 +26,7 @@ INC     := -I. -I$(VULKAN) -I$(MU_LIB)
 BUILD_DIR := build
 OBJ       := $(BUILD_DIR)/vk_mobile.o $(BUILD_DIR)/fg_mobile.o $(BUILD_DIR)/pass_cache.o
 
-all: libvk_mobile.a
+all: $(BUILD_DIR)/libvk_mobile.a
 
 $(BUILD_DIR)/vk_mobile.o: vk_mobile.c vk_mobile.h draw_count_expand_spv.inc android_ycbcr_spv.inc
 	@mkdir -p $(dir $@)
@@ -40,11 +40,14 @@ $(BUILD_DIR)/fg_mobile.o: fg_mobile.c fg_mobile.h vk_mobile.h
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) $(INC) -c fg_mobile.c -o $@
 
-libvk_mobile.a: $(OBJ)
+# All build products land in $(BUILD_DIR) so nothing compiled can be committed
+# by accident.
+$(BUILD_DIR)/libvk_mobile.a: $(OBJ)
+	@mkdir -p $(dir $@)
 	$(AR) rcs $@ $^
 
 # Separate outputs avoid mixing reflection-enabled and default builds.
-reflect: libvk_mobile_reflect.a
+reflect: $(BUILD_DIR)/libvk_mobile_reflect.a
 
 $(BUILD_DIR)/vk_mobile_reflect.o: vk_mobile.c vk_mobile.h draw_count_expand_spv.inc android_ycbcr_spv.inc external/spirv-reflect/spirv_reflect.h
 	@mkdir -p $(dir $@)
@@ -54,7 +57,7 @@ $(BUILD_DIR)/spirv_reflect.o: external/spirv-reflect/spirv_reflect.c external/sp
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -c $< -o $@
 
-libvk_mobile_reflect.a: $(BUILD_DIR)/vk_mobile_reflect.o $(BUILD_DIR)/pass_cache.o $(BUILD_DIR)/spirv_reflect.o
+$(BUILD_DIR)/libvk_mobile_reflect.a: $(BUILD_DIR)/vk_mobile_reflect.o $(BUILD_DIR)/pass_cache.o $(BUILD_DIR)/spirv_reflect.o
 	$(AR) rcs $@ $^
 
 syntax: vk_mobile.c fg_mobile.c pass_cache.c optional/fallback_screen.c
@@ -66,14 +69,20 @@ fallback-screen-test: tests/fallback_screen_unit.c optional/fallback_screen.c op
 	$(CC) $(CFLAGS) -Ioptional tests/fallback_screen_unit.c optional/fallback_screen.c -o $(BUILD_DIR)/fallback_screen_unit
 	./$(BUILD_DIR)/fallback_screen_unit
 
-pc_test: pass_cache.c vk_mobile.h
+pc_test: $(BUILD_DIR)/pc_test
+
+$(BUILD_DIR)/pc_test: pass_cache.c vk_mobile.h
+	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) $(INC) -DMU_PASS_CACHE_TEST pass_cache.c -o $@
 
-smoke: vk_mobile.c vk_mobile.h draw_count_expand_spv.inc android_ycbcr_spv.inc
+smoke: $(BUILD_DIR)/smoke
+
+$(BUILD_DIR)/smoke: vk_mobile.c vk_mobile.h draw_count_expand_spv.inc android_ycbcr_spv.inc
+	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) $(INC) -DVK_MOBILE_TEST vk_mobile.c -o $@ $(LDLIBS)
 
 test: pc_test fallback-screen-test
-	./pc_test
+	./$(BUILD_DIR)/pc_test
 
 # Optional offline shader ABI checks; requires SPIRV-Tools, SPIRV-Cross and glslangValidator.
 shader-check-test:
@@ -135,7 +144,7 @@ $(ANDROID_ABI_DIR)/libvk_mobile_android.a: $(ANDROID_ABI_DIR)/vk_mobile.o $(ANDR
 	$(ANDROID_AR) rcs $@ $^
 
 clean:
-	rm -rf $(BUILD_DIR) *.o libvk_mobile.a libvk_mobile_reflect.a pc_test smoke
+	rm -rf $(BUILD_DIR)
 
 # fallback-screen-test is part of `make test` below.
-.PHONY: all reflect syntax fallback-screen-test test shader-check-test runtime-reflect-test pipeline-cache-file-test async-upload-test memory-stats-test descriptor-bench android-lib clean
+.PHONY: all reflect syntax pc_test smoke fallback-screen-test test shader-check-test runtime-reflect-test pipeline-cache-file-test async-upload-test memory-stats-test descriptor-bench android-lib clean
