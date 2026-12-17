@@ -7,16 +7,19 @@ reference launcher and consumes `mugfx` as a submodule.
 
 ## Code rules: one source
 
-All C style, Data-Oriented Design and `mylib` rules live in
-**[`mu_lib/AGENTS.md`](mu_lib/AGENTS.md)**. Nothing here duplicates them.
+All C style, Data-Oriented Design and `mu`/`mu_lib` rules live in
+**[`mu_lib/AGENTS.md`](mu_lib/AGENTS.md)** (the short normative contract) and its
+long reference manual **[`mu_lib/docs/DOD_REFERENCE.md`](mu_lib/docs/DOD_REFERENCE.md)**.
+Nothing here duplicates them.
 
-**Load it in two steps. Do not read the whole file.**
+**Load it in two steps. Do not read the long manual whole.**
 
-1. **Always:** §0 (one paragraph) and §1 (the sixteen rules, about a page).
-2. **Then only the section the task needs:**
+1. **Always:** `mu_lib/AGENTS.md` (the ~95-line contract: §1 rules, build
+   profiles, matrix, checklist).
+2. **Then only the `mu_lib/docs/DOD_REFERENCE.md` section the task needs:**
 
-| Task | Section |
-|------|---------|
+| Task | `DOD_REFERENCE.md` section |
+|------|----------------------------|
 | Data layout, SoA/AoS, structs, ECS | §3 |
 | Flags, enums, sparse or optional state | §4 |
 | Branches, division, bitstreams, interpreters | §5 |
@@ -29,7 +32,7 @@ All C style, Data-Oriented Design and `mylib` rules live in
 | Before calling it "done" | §15 |
 | Multithreading | Part II, after single-core work |
 
-Grep the file for the rule you need instead of loading it. The reference
+Grep the manual for the rule you need instead of loading it. The reference
 sections (§2–§11, §16–§19, Part II) are theory and evidence, plus a few
 subsystem-only rules marked in place: open a section when the task needs it,
 never as required background.
@@ -41,12 +44,14 @@ never as required background.
 
 ## Token/cache discipline (ponytail + caveman for agents)
 
-- **Grep headings, read line ranges.** Never cat/read `mu_lib/AGENTS.md`
-  (~44K tokens), `dodnotes.txt` (~34K) or `PERF_PROOFS.md` whole.
+- **Grep headings, read line ranges.** Never cat/read
+  `mu_lib/docs/DOD_REFERENCE.md` (~45K tokens), `dodnotes.txt` (~34K) or
+  `PERF_PROOFS.md` whole. `mu_lib/AGENTS.md` is the short (~2.5K token)
+  contract and may be read in full.
 - **Batch independent reads/tool calls in one block;** do not re-read a
-  loaded section per subtask. Keep the static core (this file's router,
-  §0–§1) early and unchanged so prompt caching hits; volatile numbers and
-  logs go last in reports, never pasted into instruction files.
+  loaded section per subtask. Keep the static core (this file's router plus
+  the short contract) early and unchanged so prompt caching hits; volatile
+  numbers and logs go last in reports, never pasted into instruction files.
 - **Minimal diffs, terse reports.** Output tokens cost the most: completion
   line only (§15 PROCESS), no prose replay of docs already loaded.
 
@@ -99,6 +104,8 @@ make -C mui syntax             # headers and all translation units with -Werror
 | [`mui/README.md`](mui/README.md) | UI toolkit API and examples. |
 | [`DESIGN_OVERHAUL.md`](DESIGN_OVERHAUL.md) | Design notes for the current structure. |
 | [`todo.md`](todo.md) | Mobile backend checklist and open work. |
+| [`mu_lib/AGENTS.md`](mu_lib/AGENTS.md) | Short C/DOD contract, build profiles, `mu` module matrix, review checklist. |
+| [`mu_lib/docs/DOD_REFERENCE.md`](mu_lib/docs/DOD_REFERENCE.md) | Long-form DOD reference manual (all detailed `§X` citations). |
 
 ## Layout
 
@@ -106,7 +113,7 @@ make -C mui syntax             # headers and all translation units with -Werror
 desktop/   vk.h/vk.c, platform.c, toon example, shaders, tests
 mobile/    vk_mobile.h/vk_mobile.c, pass_cache.c, tests, bench, docs
 mui/       retained-mode UI toolkit, gallery example, tests
-mu_lib/    vendored submodule: mylib (mu) primitives and the code contract
+mu_lib/    vendored submodule: mu primitives, the short contract, and docs/
 ```
 
 Vendored build-time dependencies stay under `desktop/external/` and
