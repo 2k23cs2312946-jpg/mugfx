@@ -1002,8 +1002,7 @@ Gpu *gpu_create(const GpuDesc *desc) {
                 VK_QUERY_PIPELINE_STATISTIC_COMPUTE_SHADER_INVOCATIONS_BIT };
         if (vkCreateQueryPool(g->device, &stats, NULL, &g->pipeline_stats_pool) != VK_SUCCESS) goto error;
     }
-    if (desc->enable_graphics_profiler) {
-        if (!g->timestamp_bits) { fail(g, "graphics profiler requested but the queue has no timestamp support"); goto error; }
+    if (desc->enable_graphics_profiler && g->timestamp_bits) {
         VkQueryPoolCreateInfo query = { .sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO,
             .queryType = VK_QUERY_TYPE_TIMESTAMP, .queryCount = PROFILE_QUERIES * (g->async_frames ? FRAMES_IN_FLIGHT + 1u : 1u) };
         if (vkCreateQueryPool(g->device, &query, NULL, &g->timestamp_pool) != VK_SUCCESS) {
