@@ -365,7 +365,7 @@ struct Gpu {
     uint32_t swap_count, swap_index;
     VkSurfaceTransformFlagBitsKHR swap_transform, surface_transform;
     bool swapchain_stale;
-    bool frame_active, surface_enabled, swapchain_enabled, vsync, pre_rotate;
+    bool frame_active, frame_acquire_waited, surface_enabled, swapchain_enabled, vsync, pre_rotate;
     bool prefer_srgb_swapchain, swapchain_maintenance1;
     bool display_timing_enabled;
     PFN_vkGetRefreshCycleDurationGOOGLE get_refresh_cycle_google;
@@ -644,37 +644,112 @@ static VkAccessFlags legacy_access(VkAccessFlags2 access) {
     if (access & ~known) result |= VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
     return result;
 }
+typedef struct LegacyBarrierGroup {
+    VkPipelineStageFlags src_stage, dst_stage;
+    VkAccessFlags src_access, dst_access;
+} LegacyBarrierGroup;
 static void pipeline_barrier(Gpu *g, VkCommandBuffer command, const VkDependencyInfo *info) {
     if (g->cmd_barrier2) { g->cmd_barrier2(command, info); return; }
-    enum { BATCH = 32 };
-    uint32_t mi = 0, bi = 0, ii = 0;
-    while (mi < info->memoryBarrierCount || bi < info->bufferMemoryBarrierCount || ii < info->imageMemoryBarrierCount) {
-        VkMemoryBarrier memory[BATCH]; VkBufferMemoryBarrier buffers[BATCH]; VkImageMemoryBarrier images[BATCH];
-        uint32_t nm = 0, nb = 0, ni = 0;
-        VkPipelineStageFlags src = 0, dst = 0;
-        while (mi < info->memoryBarrierCount && nm < BATCH) {
-            const VkMemoryBarrier2 *b = &info->pMemoryBarriers[mi++];
-            src |= legacy_stage(b->srcStageMask, true); dst |= legacy_stage(b->dstStageMask, false);
-            memory[nm++] = (VkMemoryBarrier){.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+    enum { BATCH = 32, MAX_GROUPS = 64 };
+    LegacyBarrierGroup groups[MAX_GROUPS];
+    uint32_t group_count = 0;
+    bool overflow = false;
+    #define ADD_GROUP(src_stage, dst_stage, src_access, dst_access) do { \
+        LegacyBarrierGroup g_ = { (src_stage), (dst_stage), (src_access), (dst_access) }; \
+        uint32_t g_i; \
+        for (g_i = 0; g_i < group_count; ++g_i) \
+            if (!memcmp(&groups[g_i], &g_, sizeof g_)) break; \
+        if (g_i == group_count) { \
+            if (group_count == MAX_GROUPS) { overflow = true; } \
+            else groups[group_count++] = g_; \
+        } \
+    } while (0)
+    for (uint32_t i = 0; i < info->memoryBarrierCount; ++i) {
+        const VkMemoryBarrier2 *b = &info->pMemoryBarriers[i];
+        ADD_GROUP(legacy_stage(b->srcStageMask, true), legacy_stage(b->dstStageMask, false),
+                  legacy_access(b->srcAccessMask), legacy_access(b->dstAccessMask));
+    }
+    for (uint32_t i = 0; i < info->bufferMemoryBarrierCount; ++i) {
+        const VkBufferMemoryBarrier2 *b = &info->pBufferMemoryBarriers[i];
+        ADD_GROUP(legacy_stage(b->srcStageMask, true), legacy_stage(b->dstStageMask, false),
+                  legacy_access(b->srcAccessMask), legacy_access(b->dstAccessMask));
+    }
+    for (uint32_t i = 0; i < info->imageMemoryBarrierCount; ++i) {
+        const VkImageMemoryBarrier2 *b = &info->pImageMemoryBarriers[i];
+        ADD_GROUP(legacy_stage(b->srcStageMask, true), legacy_stage(b->dstStageMask, false),
+                  legacy_access(b->srcAccessMask), legacy_access(b->dstAccessMask));
+    }
+    #undef ADD_GROUP
+    if (overflow) {
+        /* Extremely diverse batches keep correctness without cross-joining. */
+        for (uint32_t i = 0; i < info->memoryBarrierCount; ++i) {
+            const VkMemoryBarrier2 *b = &info->pMemoryBarriers[i];
+            VkMemoryBarrier mb = {.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
                 .srcAccessMask = legacy_access(b->srcAccessMask), .dstAccessMask = legacy_access(b->dstAccessMask)};
+            vkCmdPipelineBarrier(command, legacy_stage(b->srcStageMask, true), legacy_stage(b->dstStageMask, false),
+                                 info->dependencyFlags, 1, &mb, 0, NULL, 0, NULL);
         }
-        while (bi < info->bufferMemoryBarrierCount && nb < BATCH) {
-            const VkBufferMemoryBarrier2 *b = &info->pBufferMemoryBarriers[bi++];
-            src |= legacy_stage(b->srcStageMask, true); dst |= legacy_stage(b->dstStageMask, false);
-            buffers[nb++] = (VkBufferMemoryBarrier){.sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER,
+        for (uint32_t i = 0; i < info->bufferMemoryBarrierCount; ++i) {
+            const VkBufferMemoryBarrier2 *b = &info->pBufferMemoryBarriers[i];
+            VkBufferMemoryBarrier bb = {.sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER,
                 .srcAccessMask = legacy_access(b->srcAccessMask), .dstAccessMask = legacy_access(b->dstAccessMask),
                 .srcQueueFamilyIndex = b->srcQueueFamilyIndex, .dstQueueFamilyIndex = b->dstQueueFamilyIndex,
                 .buffer = b->buffer, .offset = b->offset, .size = b->size};
+            vkCmdPipelineBarrier(command, legacy_stage(b->srcStageMask, true), legacy_stage(b->dstStageMask, false),
+                                 info->dependencyFlags, 0, NULL, 1, &bb, 0, NULL);
         }
-        while (ii < info->imageMemoryBarrierCount && ni < BATCH) {
-            const VkImageMemoryBarrier2 *b = &info->pImageMemoryBarriers[ii++];
-            src |= legacy_stage(b->srcStageMask, true); dst |= legacy_stage(b->dstStageMask, false);
-            images[ni++] = (VkImageMemoryBarrier){.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+        for (uint32_t i = 0; i < info->imageMemoryBarrierCount; ++i) {
+            const VkImageMemoryBarrier2 *b = &info->pImageMemoryBarriers[i];
+            VkImageMemoryBarrier ib = {.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
                 .srcAccessMask = legacy_access(b->srcAccessMask), .dstAccessMask = legacy_access(b->dstAccessMask),
                 .oldLayout = b->oldLayout, .newLayout = b->newLayout, .srcQueueFamilyIndex = b->srcQueueFamilyIndex,
                 .dstQueueFamilyIndex = b->dstQueueFamilyIndex, .image = b->image, .subresourceRange = b->subresourceRange};
+            vkCmdPipelineBarrier(command, legacy_stage(b->srcStageMask, true), legacy_stage(b->dstStageMask, false),
+                                 info->dependencyFlags, 0, NULL, 0, NULL, 1, &ib);
         }
-        vkCmdPipelineBarrier(command, src, dst, info->dependencyFlags, nm, memory, nb, buffers, ni, images);
+        return;
+    }
+    for (uint32_t gi = 0; gi < group_count; ++gi) {
+        LegacyBarrierGroup grp = groups[gi];
+        VkMemoryBarrier memory[BATCH]; VkBufferMemoryBarrier buffers[BATCH]; VkImageMemoryBarrier images[BATCH];
+        uint32_t nm = 0, nb = 0, ni = 0;
+        #define FLUSH_GROUP() do { \
+            if (nm || nb || ni) { \
+                vkCmdPipelineBarrier(command, grp.src_stage, grp.dst_stage, info->dependencyFlags, \
+                                     nm, memory, nb, buffers, ni, images); \
+                nm = nb = ni = 0; \
+            } \
+        } while (0)
+        for (uint32_t i = 0; i < info->memoryBarrierCount; ++i) {
+            const VkMemoryBarrier2 *b = &info->pMemoryBarriers[i];
+            if (legacy_stage(b->srcStageMask, true) != grp.src_stage || legacy_stage(b->dstStageMask, false) != grp.dst_stage ||
+                legacy_access(b->srcAccessMask) != grp.src_access || legacy_access(b->dstAccessMask) != grp.dst_access) continue;
+            memory[nm++] = (VkMemoryBarrier){.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+                .srcAccessMask = grp.src_access, .dstAccessMask = grp.dst_access};
+            if (nm == BATCH) FLUSH_GROUP();
+        }
+        for (uint32_t i = 0; i < info->bufferMemoryBarrierCount; ++i) {
+            const VkBufferMemoryBarrier2 *b = &info->pBufferMemoryBarriers[i];
+            if (legacy_stage(b->srcStageMask, true) != grp.src_stage || legacy_stage(b->dstStageMask, false) != grp.dst_stage ||
+                legacy_access(b->srcAccessMask) != grp.src_access || legacy_access(b->dstAccessMask) != grp.dst_access) continue;
+            buffers[nb++] = (VkBufferMemoryBarrier){.sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER,
+                .srcAccessMask = grp.src_access, .dstAccessMask = grp.dst_access,
+                .srcQueueFamilyIndex = b->srcQueueFamilyIndex, .dstQueueFamilyIndex = b->dstQueueFamilyIndex,
+                .buffer = b->buffer, .offset = b->offset, .size = b->size};
+            if (nb == BATCH) FLUSH_GROUP();
+        }
+        for (uint32_t i = 0; i < info->imageMemoryBarrierCount; ++i) {
+            const VkImageMemoryBarrier2 *b = &info->pImageMemoryBarriers[i];
+            if (legacy_stage(b->srcStageMask, true) != grp.src_stage || legacy_stage(b->dstStageMask, false) != grp.dst_stage ||
+                legacy_access(b->srcAccessMask) != grp.src_access || legacy_access(b->dstAccessMask) != grp.dst_access) continue;
+            images[ni++] = (VkImageMemoryBarrier){.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+                .srcAccessMask = grp.src_access, .dstAccessMask = grp.dst_access,
+                .oldLayout = b->oldLayout, .newLayout = b->newLayout, .srcQueueFamilyIndex = b->srcQueueFamilyIndex,
+                .dstQueueFamilyIndex = b->dstQueueFamilyIndex, .image = b->image, .subresourceRange = b->subresourceRange};
+            if (ni == BATCH) FLUSH_GROUP();
+        }
+        FLUSH_GROUP();
+        #undef FLUSH_GROUP
     }
 }
 
@@ -727,7 +802,10 @@ Gpu *gpu_create(const GpuDesc *desc) {
     Gpu *g = host_arena_push(&root, sizeof *g);
     if (!g) { host_arena_destroy(&root); return NULL; }
     g->persistent_arena = root;
-    g->async_frames = desc->enable_async_frames && !desc->enable_pipeline_stats;
+    /* Async frames are the default: only pipeline statistics (and an explicit
+     * synchronous profiler request) need the queue drained per frame. */
+    g->async_frames = !desc->enable_pipeline_stats &&
+        (desc->enable_async_frames || !desc->enable_graphics_profiler);
     g->arena_capacities[ARENA_DEVICE] = desc->size_of_gpu_pool ? desc->size_of_gpu_pool : (16u << 20);
     g->arena_capacities[ARENA_TRANSIENT] = desc->size_of_transient_pool ? desc->size_of_transient_pool : (4u << 20);
     g->arena_capacities[ARENA_STAGING] = desc->size_of_staging_pool ? desc->size_of_staging_pool : (8u << 20);
@@ -1492,25 +1570,43 @@ void gpu_trim(Gpu *g) {
 VkInstance gpu_raw_instance(const Gpu *g) { return g ? g->instance : VK_NULL_HANDLE; }
 const char *gpu_error(const Gpu *g) { return g ? g->error : "invalid GPU"; }
 
-// All buffers require HOST_VISIBLE on mobile UMA so every pool can be mapped once
-// and written directly; a future discrete-heap SoC can add a BUF_DEVICE_LOCAL opt-in.
-static uint32_t memory_type(const Gpu *g, uint32_t supported, bool *coherent) {
-    uint32_t uma_coherent = UINT32_MAX;
-    uint32_t host_coherent = UINT32_MAX;
-    uint32_t fallback = UINT32_MAX;
-    for (uint32_t i = 0; i < g->memory_properties.memoryTypeCount; ++i) {
-        VkMemoryPropertyFlags flags = g->memory_properties.memoryTypes[i].propertyFlags;
-        if (!(supported & (1u << i)) || !(flags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT)) continue;
-        if (flags & VK_MEMORY_PROPERTY_HOST_COHERENT_BIT) {
-            if ((flags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) && uma_coherent == UINT32_MAX) uma_coherent = i;
-            if (host_coherent == UINT32_MAX) host_coherent = i;
-        }
-        if (fallback == UINT32_MAX) fallback = i;
-    }
-    if (uma_coherent != UINT32_MAX) { *coherent = true; return uma_coherent; }
-    if (host_coherent != UINT32_MAX) { *coherent = true; return host_coherent; }
+// Keep the mapped UMA fast path when a device-local host-visible coherent type
+// exists, but prefer device-local memory for host_visible == false buffers on
+// discrete/non-UMA implementations. Only buffers that actually need CPU access
+// require a host-visible memory type.
+static uint32_t choose_buffer_memory_type(const Gpu *g, uint32_t supported, bool host_visible,
+                                          bool *coherent, bool *mapped) {
+    uint32_t best = UINT32_MAX;
+    int best_score = -1;
     *coherent = false;
-    return fallback;
+    *mapped = false;
+    for (uint32_t i = 0; i < g->memory_properties.memoryTypeCount; ++i) {
+        if (!(supported & (1u << i))) continue;
+        VkMemoryPropertyFlags flags = g->memory_properties.memoryTypes[i].propertyFlags;
+        if (flags & VK_MEMORY_PROPERTY_LAZILY_ALLOCATED_BIT) continue;
+        int score = 0;
+        if (host_visible) {
+            if (!(flags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT)) continue;
+            if (flags & VK_MEMORY_PROPERTY_HOST_COHERENT_BIT) score += 2;
+            if (flags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) score += 1;
+        } else {
+            if (flags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) score += 4;
+            if ((flags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) &&
+                (flags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT)) score += 2;
+            if ((flags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT) &&
+                (flags & VK_MEMORY_PROPERTY_HOST_COHERENT_BIT)) score += 1;
+        }
+        if (score > best_score) { best_score = score; best = i; }
+    }
+    if (best == UINT32_MAX) return UINT32_MAX;
+    VkMemoryPropertyFlags flags = g->memory_properties.memoryTypes[best].propertyFlags;
+    *coherent = (flags & VK_MEMORY_PROPERTY_HOST_COHERENT_BIT) != 0;
+    *mapped = (flags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT) != 0;
+    return best;
+}
+static uint32_t memory_type(const Gpu *g, uint32_t supported, bool *coherent) {
+    bool mapped = false;
+    return choose_buffer_memory_type(g, supported, true, coherent, &mapped);
 }
 
 static VkDeviceSize oa_align_up_size(VkDeviceSize v, VkDeviceSize align) {
@@ -1708,17 +1804,21 @@ Buffer buffer_create(Gpu *g, const BufferDesc *desc) {
     }
     VkMemoryRequirements req;
     vkGetBufferMemoryRequirements(g->device, h->buffer, &req);
-    uint32_t type = memory_type(g, req.memoryTypeBits, &h->coherent);
-    if (type == UINT32_MAX) { fail(g, "no host-visible memory type for buffer"); goto bad; }
-    if (desc->host_visible && !h->coherent) {
+    bool coherent = false, map_memory = false;
+    uint32_t type = choose_buffer_memory_type(g, req.memoryTypeBits, desc->host_visible, &coherent, &map_memory);
+    if (type == UINT32_MAX) {
+        fail(g, desc->host_visible ? "no host-visible memory type for buffer" : "no device memory type for buffer");
+        goto bad;
+    }
+    if (desc->host_visible && !coherent) {
         fail(g, "public mapping requires host-coherent memory"); goto bad;
     }
-    if (!oa_suballoc_memory(g, &req, type, true, true, false, false, VK_NULL_HANDLE, &s->alloc) ||
+    if (!oa_suballoc_memory(g, &req, type, true, map_memory, false, false, VK_NULL_HANDLE, &s->alloc) ||
         vkBindBufferMemory(g->device, h->buffer, s->alloc.memory, s->alloc.offset) != VK_SUCCESS) {
         fail(g, "buffer allocation, binding, or mapping failed"); goto bad;
     }
-    h->mapped = s->alloc.mapped;
-    h->coherent = s->alloc.coherent;
+    h->mapped = map_memory ? s->alloc.mapped : NULL;
+    h->coherent = map_memory ? s->alloc.coherent : coherent;
     h->size = desc->size; h->usage = usage; h->expose_mapping = desc->host_visible;
     if (!host_arena_create(&s->state_arena, BUFFER_SEGMENT_CAPACITY * sizeof(BufferSegment)) ||
         !(s->segments = host_arena_push(&s->state_arena, BUFFER_SEGMENT_CAPACITY * sizeof(BufferSegment)))) {
@@ -1852,6 +1952,9 @@ static bool invalidate(Gpu *g, BufferSlot *s) {
     fail(g, "vkInvalidateMappedMemoryRanges failed"); return false;
 }
 static VkCommandBuffer transfer_begin(Gpu *g);
+static bool transfer_submit(Gpu *g, VkCommandBuffer command);
+static BufferSlot *transfer_staging(Gpu *g, size_t bytes, uint64_t *offset_out);
+static bool read_buffer_into(Gpu *g, Range src, void *out);
 static UploadTicketSlot *upload_ticket_slot(Gpu *g, UploadTicket ticket) {
     if (!ticket.index || ticket.index > MAX_UPLOAD_TICKETS) return NULL;
     UploadTicketSlot *s = &g->upload_tickets[ticket.index - 1];
@@ -2024,6 +2127,40 @@ void upload_buffer(Upload *u, Range dst, DataSpan src) {
         return;
     }
     BufferHot *h = &g->buf_hot[dst.buffer.index];
+    if (!h->mapped) {
+        uint64_t staging_offset = 0;
+        BufferSlot *staging = transfer_staging(g, src.size, &staging_offset);
+        if (!staging) return;
+        BufferHot *sh = &g->buf_hot[staging - g->buffers];
+        if (!sh->mapped) { fail(g, "unmapped upload staging buffer"); return; }
+        memcpy((char *)sh->mapped + (size_t)staging_offset, src.data, (size_t)src.size);
+        if (!flush(g, staging)) return;
+        VkCommandBuffer command = transfer_begin(g);
+        if (!command) return;
+        VkBufferMemoryBarrier2 before[2] = {
+            { .sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2,
+              .srcStageMask = VK_PIPELINE_STAGE_2_HOST_BIT, .srcAccessMask = VK_ACCESS_2_HOST_WRITE_BIT,
+              .dstStageMask = VK_PIPELINE_STAGE_2_COPY_BIT, .dstAccessMask = VK_ACCESS_2_TRANSFER_READ_BIT,
+              .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+              .buffer = sh->buffer, .offset = staging_offset, .size = src.size },
+            { .sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2,
+              .srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT | VK_PIPELINE_STAGE_2_HOST_BIT,
+              .srcAccessMask = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT | VK_ACCESS_2_HOST_WRITE_BIT,
+              .dstStageMask = VK_PIPELINE_STAGE_2_COPY_BIT, .dstAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT,
+              .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+              .buffer = h->buffer, .offset = dst.offset, .size = src.size },
+        };
+        VkDependencyInfo dep = { .sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
+            .bufferMemoryBarrierCount = 2, .pBufferMemoryBarriers = before };
+        pipeline_barrier(g, command, &dep);
+        VkBufferCopy copy = { .srcOffset = staging_offset, .dstOffset = dst.offset, .size = src.size };
+        vkCmdCopyBuffer(command, sh->buffer, h->buffer, 1, &copy);
+        if (!transfer_submit(g, command)) return;
+        s->writer_stages |= VK_PIPELINE_STAGE_2_COPY_BIT;
+        s->writer_access |= VK_ACCESS_2_TRANSFER_WRITE_BIT;
+        buffer_record_write(s, h->size, dst, VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
+        return;
+    }
     memcpy((char *)h->mapped + (size_t)dst.offset, src.data, (size_t)src.size);
     if (!h->coherent) {
         uint64_t hi = dst.offset + src.size;
@@ -2038,9 +2175,37 @@ void copy_buffer(Upload *u, Range src, Range dst) {
     if (!u) return;
     Gpu *g = u->gpu; BufferSlot *a, *b;
     if (src.size != dst.size) { fail(g, "copy range sizes differ"); return; }
-    if (!range_slot(g, src, &a) || !range_slot(g, dst, &b) || !invalidate(g, a)) return;
+    if (!range_slot(g, src, &a) || !range_slot(g, dst, &b)) return;
     BufferHot *ah = &g->buf_hot[src.buffer.index];
     BufferHot *bh = &g->buf_hot[dst.buffer.index];
+    if (!ah->mapped || !bh->mapped) {
+        if (!wait_and_retire(g)) return;
+        HostArena scratch = {0};
+        uint8_t *temp = host_arena_create(&scratch, src.size) ? host_arena_push(&scratch, src.size) : NULL;
+        if (!temp) { host_arena_destroy(&scratch); fail(g, "buffer copy scratch allocation failed"); return; }
+        if (ah->mapped) {
+            if (!invalidate(g, a)) { host_arena_destroy(&scratch); return; }
+            memcpy(temp, (char *)ah->mapped + (size_t)src.offset, (size_t)src.size);
+        } else if (!read_buffer_into(g, src, temp)) { host_arena_destroy(&scratch); return; }
+        if (bh->mapped) {
+            memcpy((char *)bh->mapped + (size_t)dst.offset, temp, (size_t)src.size);
+        } else {
+            upload_buffer(u, dst, (DataSpan){ temp, (uint32_t)src.size });
+        }
+        host_arena_destroy(&scratch);
+        if (bh->mapped) {
+            if (!bh->coherent) {
+                uint64_t hi = dst.offset + dst.size;
+                if (!b->flush_pending) { b->flush_lo = dst.offset; b->flush_hi = hi; b->flush_pending = true; }
+                else { if (dst.offset < b->flush_lo) b->flush_lo = dst.offset; if (hi > b->flush_hi) b->flush_hi = hi; }
+            }
+            b->writer_stages |= VK_PIPELINE_STAGE_2_HOST_BIT;
+            b->writer_access |= VK_ACCESS_2_HOST_WRITE_BIT;
+            buffer_record_write(b, bh->size, dst, VK_PIPELINE_STAGE_2_HOST_BIT, VK_ACCESS_2_HOST_WRITE_BIT);
+        }
+        return;
+    }
+    if (!invalidate(g, a)) return;
     memmove((char *)bh->mapped + (size_t)dst.offset,
             (char *)ah->mapped + (size_t)src.offset, (size_t)src.size);
     if (!bh->coherent) {
@@ -2052,6 +2217,47 @@ void copy_buffer(Upload *u, Range src, Range dst) {
     b->writer_access |= VK_ACCESS_2_HOST_WRITE_BIT;
     buffer_record_write(b, bh->size, dst, VK_PIPELINE_STAGE_2_HOST_BIT, VK_ACCESS_2_HOST_WRITE_BIT);
 }
+static bool read_buffer_into(Gpu *g, Range src, void *out) {
+    BufferSlot *s;
+    if (!range_slot(g, src, &s)) return false;
+    BufferHot *h = &g->buf_hot[src.buffer.index];
+    if (h->mapped) {
+        if (!invalidate(g, s)) return false;
+        memcpy(out, (char *)h->mapped + (size_t)src.offset, (size_t)src.size);
+        return true;
+    }
+    Buffer tmp = buffer_create(g, &(BufferDesc){ .size = src.size,
+        .usage = (BufferUsage)(BUF_XFER_DST | BUF_DEVICE), .host_visible = true });
+    if (!HANDLE_VALID(tmp)) return false;
+    BufferHot *th = &g->buf_hot[tmp.index];
+    VkCommandBuffer cmd = transfer_begin(g);
+    if (!cmd) { buffer_destroy(g, tmp); return false; }
+    VkBufferMemoryBarrier2 before = { .sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2,
+        .srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT | VK_PIPELINE_STAGE_2_HOST_BIT,
+        .srcAccessMask = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT | VK_ACCESS_2_HOST_WRITE_BIT,
+        .dstStageMask = VK_PIPELINE_STAGE_2_COPY_BIT, .dstAccessMask = VK_ACCESS_2_TRANSFER_READ_BIT,
+        .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+        .buffer = h->buffer, .offset = src.offset, .size = src.size };
+    VkDependencyInfo dep = { .sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
+        .bufferMemoryBarrierCount = 1, .pBufferMemoryBarriers = &before };
+    pipeline_barrier(g, cmd, &dep);
+    VkBufferCopy region = { .srcOffset = src.offset, .dstOffset = 0, .size = src.size };
+    vkCmdCopyBuffer(cmd, h->buffer, th->buffer, 1, &region);
+    VkBufferMemoryBarrier2 after = { .sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2,
+        .srcStageMask = VK_PIPELINE_STAGE_2_COPY_BIT, .srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT,
+        .dstStageMask = VK_PIPELINE_STAGE_2_HOST_BIT, .dstAccessMask = VK_ACCESS_2_HOST_READ_BIT,
+        .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+        .buffer = th->buffer, .offset = 0, .size = src.size };
+    dep = (VkDependencyInfo){ .sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
+        .bufferMemoryBarrierCount = 1, .pBufferMemoryBarriers = &after };
+    pipeline_barrier(g, cmd, &dep);
+    if (!transfer_submit(g, cmd)) { buffer_destroy(g, tmp); return false; }
+    if (!th->mapped) { buffer_destroy(g, tmp); fail(g, "readback staging is not mapped"); return false; }
+    if (!invalidate(g, &g->buffers[tmp.index])) { buffer_destroy(g, tmp); return false; }
+    memcpy(out, th->mapped, (size_t)src.size);
+    buffer_destroy(g, tmp);
+    return true;
+}
 Readback *readback_buffer_sync(Gpu *g, Range src) {
     BufferSlot *s;
     if (!g || !range_slot(g, src, &s)) return NULL;
@@ -2059,7 +2265,7 @@ Readback *readback_buffer_sync(Gpu *g, Range src) {
     if (src.size > UINT32_MAX || src.size > SIZE_MAX - sizeof(Readback) - _Alignof(max_align_t)) {
         fail(g, "readback exceeds capacity"); return NULL;
     }
-    if (!wait_and_retire(g) || !invalidate(g, s)) {
+    if (!wait_and_retire(g)) {
         fail(g, "readback synchronization failed"); return NULL;
     }
     HostArena arena = {0};
@@ -2070,7 +2276,9 @@ Readback *readback_buffer_sync(Gpu *g, Range src) {
     void *bytes = host_arena_push(&arena, (size_t)src.size);
     if (!r || !bytes) { host_arena_destroy(&arena); fail(g, "readback arena exhausted"); return NULL; }
     r->owner = g; r->arena = arena; r->bytes = bytes; r->size = (size_t)src.size;
-    memcpy(r->bytes, (char *)g->buf_hot[src.buffer.index].mapped + (size_t)src.offset, r->size);
+    if (!read_buffer_into(g, src, r->bytes)) {
+        host_arena_destroy(&arena); fail(g, "readback copy failed"); return NULL;
+    }
     r->next = g->readbacks; g->readbacks = r;
     return r;
 }
@@ -3002,7 +3210,7 @@ Range arena_alloc(Gpu *g, Arena arena, uint64_t size, uint64_t alignment) {
     if (!HANDLE_VALID(g->arena_buffers[arena])) {
         BufferDesc d = { .size = capacity,
             .usage = (BufferUsage)(BUF_DEVICE | BUF_UNIFORM | BUF_INDIRECT | BUF_VERTEX | BUF_INDEX),
-            .host_visible = arena == ARENA_STAGING };
+            .host_visible = arena != ARENA_DEVICE };
         Buffer backing = buffer_create(g, &d);
         if (!HANDLE_VALID(backing)) return RANGE_NIL;
         g->arena_buffers[arena] = backing;
@@ -3420,7 +3628,7 @@ static BufferSlot *transfer_staging(Gpu *g, size_t bytes, uint64_t *offset_out) 
     }
     if (!HANDLE_VALID(g->transfer_staging)) {
         Buffer b = buffer_create(g, &(BufferDesc){ .size = g->arena_capacities[ARENA_STAGING],
-            .usage = (BufferUsage)(BUF_XFER_SRC | BUF_XFER_DST), .host_visible = false });
+            .usage = (BufferUsage)(BUF_XFER_SRC | BUF_XFER_DST), .host_visible = true });
         if (!HANDLE_VALID(b)) return NULL;
         g->transfer_staging = b;
     }
@@ -3443,12 +3651,21 @@ static VkCommandBuffer transfer_begin(Gpu *g) {
 }
 static bool transfer_submit(Gpu *g, VkCommandBuffer command) {
     VkResult result = vkEndCommandBuffer(command);
+    VkFence fence = VK_NULL_HANDLE;
+    if (result == VK_SUCCESS) {
+        VkFenceCreateInfo fence_info = { .sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO };
+        result = vkCreateFence(g->device, &fence_info, NULL, &fence);
+    }
     if (result == VK_SUCCESS) {
         VkSubmitInfo submit = { .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
                                 .commandBufferCount = 1, .pCommandBuffers = &command };
-        result = vkQueueSubmit(g->queue, 1, &submit, VK_NULL_HANDLE);
-        if (result == VK_SUCCESS) { ++g->stats.waits.queue_idle_calls; result = vkQueueWaitIdle(g->queue); }
+        result = vkQueueSubmit(g->queue, 1, &submit, fence);
+        if (result == VK_SUCCESS) {
+            ++g->stats.waits.frame_fence_calls;
+            result = vkWaitForFences(g->device, 1, &fence, VK_TRUE, UINT64_MAX);
+        }
     }
+    if (fence) vkDestroyFence(g->device, fence, NULL);
     vkFreeCommandBuffers(g->device, g->command_pool, 1, &command);
     if (result != VK_SUCCESS) { fail(g, "transfer submission failed"); return false; }
     return true;
@@ -3816,6 +4033,10 @@ static VkFormat vertex_format(VertexFormat f) {
         VK_FORMAT_R8G8B8A8_UINT };
     return f > ATTR_NONE && (unsigned)f < sizeof values / sizeof values[0] ? values[f] : VK_FORMAT_UNDEFINED;
 }
+static uint32_t vertex_format_size(VertexFormat f) {
+    static const uint8_t sizes[] = { 0, 8, 12, 16, 4, 8, 4, 8, 4, 4, 4, 4 };
+    return f > ATTR_NONE && (unsigned)f < sizeof sizes ? sizes[f] : 0;
+}
 static VkCompareOp graphics_compare(Compare c) {
     switch (c) {
     case CMP_NEVER: return VK_COMPARE_OP_NEVER;
@@ -3831,10 +4052,14 @@ static VkSubpassDependency graphics_external_dependency(void) {
     return (VkSubpassDependency){ .srcSubpass = 0, .dstSubpass = VK_SUBPASS_EXTERNAL,
         .srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT |
                         VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
-        .dstStageMask = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+        .dstStageMask = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT |
+                        VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT |
+                        VK_PIPELINE_STAGE_TRANSFER_BIT,
         .srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT |
-                         VK_ACCESS_INPUT_ATTACHMENT_READ_BIT,
-        .dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT };
+                         VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT,
+        .dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_READ_BIT |
+                         VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT |
+                         VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT | VK_ACCESS_TRANSFER_READ_BIT };
 }
 typedef struct RenderShape {
     VkAttachmentDescription attachments[2 * MAX_COLOR_ATTACHMENTS + 2];
@@ -3847,7 +4072,7 @@ typedef struct RenderShape {
     VkAttachmentReference depth[MAX_SUBPASSES];
     uint32_t preserves[MAX_SUBPASSES][2 * MAX_COLOR_ATTACHMENTS];
     VkSubpassDescription subpasses[MAX_SUBPASSES];
-    VkSubpassDependency dependencies[MAX_SUBPASSES * MAX_SUBPASSES];
+    VkSubpassDependency dependencies[MAX_SUBPASSES * MAX_SUBPASSES + 1];
     uint32_t attachment_count, subpass_count, dependency_count;
 } RenderShape;
 static bool render_shape_init(RenderShape *shape, const PassFormat *format, SampleCount samples) {
@@ -3957,6 +4182,18 @@ static bool render_shape_init(RenderShape *shape, const PassFormat *format, Samp
         VkSubpassDependency external = graphics_external_dependency(); external.srcSubpass = sub;
         shape->dependencies[shape->dependency_count++] = external;
     }
+    /* Synchronize the swapchain acquire wait (or any prior external work) with
+     * the render-pass layout transition. Narrower than ALL_COMMANDS. */
+    shape->dependencies[shape->dependency_count++] = (VkSubpassDependency){
+        .srcSubpass = VK_SUBPASS_EXTERNAL, .dstSubpass = 0,
+        .srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT |
+                        VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+        .dstStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT |
+                        VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT |
+                        VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+        .srcAccessMask = 0,
+        .dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_COLOR_ATTACHMENT_READ_BIT |
+                         VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT };
     shape->input_aspect_info = (VkRenderPassInputAttachmentAspectCreateInfo){
         .sType = VK_STRUCTURE_TYPE_RENDER_PASS_INPUT_ATTACHMENT_ASPECT_CREATE_INFO,
         .aspectReferenceCount = shape->input_aspect_count, .pAspectReferences = shape->input_aspects };
@@ -4022,7 +4259,7 @@ static VkResult create_depth_resolve_pass(Gpu *g, const VkRenderPassCreateInfo *
             .pResolveAttachments = s->pResolveAttachments ? resolves[sub] : NULL, .pDepthStencilAttachment = &depths[sub],
             .preserveAttachmentCount = s->preserveAttachmentCount, .pPreserveAttachments = s->pPreserveAttachments };
     }
-    VkSubpassDependency2 dependencies[MAX_SUBPASSES * MAX_SUBPASSES];
+    VkSubpassDependency2 dependencies[MAX_SUBPASSES * MAX_SUBPASSES + 1];
     for (uint32_t i = 0; i < old->dependencyCount; ++i) {
         const VkSubpassDependency *d = &old->pDependencies[i];
         dependencies[i] = (VkSubpassDependency2){.sType = VK_STRUCTURE_TYPE_SUBPASS_DEPENDENCY_2,
@@ -4035,8 +4272,11 @@ static VkResult create_depth_resolve_pass(Gpu *g, const VkRenderPassCreateInfo *
         .pSubpasses = subpasses, .dependencyCount = old->dependencyCount, .pDependencies = dependencies };
     return g->create_render_pass2(g->device, &info, NULL, result);
 }
-static VkRenderPass graphics_prototype(Gpu *g, const PassFormat *format, SampleCount samples) {
+static VkResult cached_render_pass(Gpu *g, const RpCacheKey *key, const VkRenderPassCreateInfo *render,
+                                   VkRenderPass *out, bool *owned_out);
+static VkRenderPass graphics_prototype(Gpu *g, const PassFormat *format, SampleCount samples, bool *owned) {
     RenderShape shape;
+    *owned = false;
     if (!render_shape_init(&shape, format, samples)) { fail(g, "invalid render pass topology"); return VK_NULL_HANDLE; }
     if (shape.input_aspect_count && g->api_version < VK_API_VERSION_1_1) {
         fail(g, "depth tile input requires Vulkan 1.1");
@@ -4052,10 +4292,15 @@ static VkRenderPass graphics_prototype(Gpu *g, const PassFormat *format, SampleC
         .attachmentCount = shape.attachment_count, .pAttachments = shape.attachments,
         .subpassCount = shape.subpass_count, .pSubpasses = shape.subpasses,
         .dependencyCount = shape.dependency_count, .pDependencies = shape.dependencies };
+    RpCacheKey key;
+    memset(&key, 0, sizeof key);
+    key.format = *format;
+    key.samples = samples;
+    key.attachment_count = shape.attachment_count;
+    key.depth_read_only = format->depth_read_only_mask ? 1 : 0;
+    memcpy(key.attachments, shape.attachments, (size_t)shape.attachment_count * sizeof shape.attachments[0]);
     VkRenderPass render = VK_NULL_HANDLE;
-    VkResult result = format->depth_resolve_mode != RESOLVE_NONE ?
-        create_depth_resolve_pass(g, &create, format->depth_resolve_mode, format->view_mask, &render) :
-        vkCreateRenderPass(g->device, &create, NULL, &render);
+    VkResult result = cached_render_pass(g, &key, &create, &render, owned);
     if (result != VK_SUCCESS) {
         if (result != VK_ERROR_FEATURE_NOT_PRESENT) fail(g, "graphics compatibility render-pass creation failed");
         return VK_NULL_HANDLE;
@@ -4114,8 +4359,12 @@ static Pipe create_graphics_pipeline(Gpu *g, const PipeDesc *d) {
     bool used[MAX_VERTEX_BUFFERS] = {false}; uint32_t binding_count = 0;
     for (uint32_t i = 0; i < d->vertex_layout.attrib_count; ++i) {
         VertexAttrib a = d->vertex_layout.attribs[i];
-        if (a.binding >= MAX_VERTEX_BUFFERS || !d->vertex_layout.strides[a.binding] ||
-            vertex_format(a.format) == VK_FORMAT_UNDEFINED) {
+        uint32_t stride = a.binding < MAX_VERTEX_BUFFERS ? d->vertex_layout.strides[a.binding] : 0;
+        uint32_t elem = vertex_format_size(a.format);
+        if (a.binding >= MAX_VERTEX_BUFFERS || !stride || elem == 0 ||
+            stride > g->properties.limits.maxVertexInputBindingStride ||
+            a.location >= g->properties.limits.maxVertexInputAttributes ||
+            (uint64_t)a.offset + elem > stride) {
             fail(g, "invalid vertex layout"); return PIPE_NIL;
         }
         for (uint32_t j = 0; j < i; ++j) if (d->vertex_layout.attribs[j].location == a.location) {
@@ -4191,7 +4440,8 @@ static Pipe create_graphics_pipeline(Gpu *g, const PipeDesc *d) {
     VkDynamicState dynamic_values[2] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
     VkPipelineDynamicStateCreateInfo dynamic = { .sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO,
         .dynamicStateCount = 2, .pDynamicStates = dynamic_values };
-    VkRenderPass render = graphics_prototype(g, &d->format, (SampleCount)d->state.samples); if (!render) return PIPE_NIL;
+    bool render_owned = false;
+    VkRenderPass render = graphics_prototype(g, &d->format, (SampleCount)d->state.samples, &render_owned); if (!render) return PIPE_NIL;
     VkGraphicsPipelineCreateInfo create = { .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
         .stageCount = stage_count, .pStages = stages, .pVertexInputState = &vertex,
         .pInputAssemblyState = &assembly, .pViewportState = &viewport, .pRasterizationState = &raster,
@@ -4200,7 +4450,7 @@ static Pipe create_graphics_pipeline(Gpu *g, const PipeDesc *d) {
     PipeHot *h = &g->pipe_hot[index];
     PipeSlot *s = &g->pipes[index];
     VkResult r = vkCreateGraphicsPipelines(g->device, g->pipeline_cache, 1, &create, NULL, &h->pipeline);
-    vkDestroyRenderPass(g->device, render, NULL);
+    if (render_owned) vkDestroyRenderPass(g->device, render, NULL);
     if (r != VK_SUCCESS) { fail(g, "vkCreateGraphicsPipelines failed"); return PIPE_NIL; }
     h->graphics = true; h->draw_index = g->shaders[d->vertex].draw_index ||
         (d->fragment && g->shaders[d->fragment].draw_index);
@@ -4656,10 +4906,11 @@ void draw_indirect(Pass *p, DataSpan push, Range range, uint32_t count, uint32_t
     if (!p || p->failed) return;
     if (p->defer_emit) { defer_emit_action(p, GPU_OP_DRAW_INDIRECT, push, &range, NULL, count, stride, 0, 0); return; }
     if (!indirect_graphics_valid(p, push, range, count, stride, false, &buffer)) return;
-    if (count > 1 && p->gpu->pipe_hot[p->pipe.index].draw_index) {
-        if (p->graphics_storage_write || !p->gpu->multi_draw_indirect) {
-            fail(p->gpu, "DrawIndex multi-draw cannot be split"); p->failed = true; return;
-        }
+    if (count > 1 && p->gpu->pipe_hot[p->pipe.index].draw_index &&
+        (p->graphics_storage_write || !p->gpu->multi_draw_indirect)) {
+        fail(p->gpu, "DrawIndex multi-draw cannot be split"); p->failed = true; return;
+    }
+    if (count > 1 && !p->graphics_storage_write && p->gpu->multi_draw_indirect) {
         if (!graphics_prepare_draw(p, push)) return;
         vkCmdDrawIndirect(p->command, buffer->buffer, range.offset, count, stride);
         p->draws += count; return;
@@ -4675,10 +4926,11 @@ void draw_indexed_indirect(Pass *p, DataSpan push, Range range, uint32_t count, 
     if (!p || p->failed) return;
     if (p->defer_emit) { defer_emit_action(p, GPU_OP_DRAW_IDX_INDIRECT, push, &range, NULL, count, stride, 0, 0); return; }
     if (!indirect_graphics_valid(p, push, range, count, stride, true, &buffer)) return;
-    if (count > 1 && p->gpu->pipe_hot[p->pipe.index].draw_index) {
-        if (p->graphics_storage_write || !p->gpu->multi_draw_indirect) {
-            fail(p->gpu, "DrawIndex multi-draw cannot be split"); p->failed = true; return;
-        }
+    if (count > 1 && p->gpu->pipe_hot[p->pipe.index].draw_index &&
+        (p->graphics_storage_write || !p->gpu->multi_draw_indirect)) {
+        fail(p->gpu, "DrawIndex multi-draw cannot be split"); p->failed = true; return;
+    }
+    if (count > 1 && !p->graphics_storage_write && p->gpu->multi_draw_indirect) {
         if (!graphics_prepare_draw(p, push)) return;
         vkCmdDrawIndexedIndirect(p->command, buffer->buffer, range.offset, count, stride);
         p->draws += count; return;
@@ -5017,6 +5269,18 @@ static bool swapchain_create(Gpu *g) {
     }
     if (!defer_old) {
         if (!wait_and_retire(g)) return false;
+    } else {
+        /* The old swapchain handle and present semaphores are deferred, but
+         * framebuffers/views of its images must not be destroyed while a frame
+         * command buffer still references them. Wait only for frame fences. */
+        for (uint32_t i = 0; i < FRAMES_IN_FLIGHT; ++i) {
+            FrameSlot *frame = &g->frames[i];
+            if (!frame->submitted || !frame->fence) continue;
+            ++g->stats.waits.frame_fence_calls;
+            if (vkWaitForFences(g->device, 1, &frame->fence, VK_TRUE, UINT64_MAX) != VK_SUCCESS) {
+                fail(g, "swapchain frame fence wait failed"); return false;
+            }
+        }
     }
     swapchain_release_images_ex(g, !defer_old);
     g->swapchain = VK_NULL_HANDLE;
@@ -5176,16 +5440,9 @@ bool frame_begin(Gpu *g) {
     }
     if (result != VK_SUCCESS && result != VK_SUBOPTIMAL_KHR) { fail(g, "swapchain image acquire failed"); return false; }
     if (result == VK_SUBOPTIMAL_KHR) g->swapchain_stale = true;
-    VkPipelineStageFlags stage = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
-    VkSubmitInfo wait = { .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO, .waitSemaphoreCount = 1,
-                          .pWaitSemaphores = &acquire, .pWaitDstStageMask = &stage };
-    VkResult wait_result = vkQueueSubmit(g->queue, 1, &wait, VK_NULL_HANDLE);
-    if (wait_result == VK_SUCCESS && !g->async_frames) {
-        ++g->stats.waits.queue_idle_calls; wait_result = vkQueueWaitIdle(g->queue);
-    }
-    if (wait_result != VK_SUCCESS) {
-        fail(g, "swapchain acquisition wait failed"); swapchain_release(g); return false;
-    }
+    /* The acquire semaphore is waited on by the frame's first real submit at
+     * its consumer stage; no empty wait-only submission or queue idle is needed. */
+    g->frame_acquire_waited = false;
     WaitStats after = g->stats.waits;
     g->stats = (FrameStats){0};
     g->stats.waits = (WaitStats){
@@ -5257,9 +5514,15 @@ void frame_end(Gpu *g) {
         VkSemaphore complete = g->present_semaphores[g->swap_index];
         if (result == VK_SUCCESS) result = vkResetFences(g->device, 1, &frame->fence);
         if (result == VK_SUCCESS) {
+            VkPipelineStageFlags wait_stage = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT |
+                                              VK_PIPELINE_STAGE_TRANSFER_BIT |
+                                              VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
             VkSubmitInfo submit = {.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount = 1,
-                .pCommandBuffers = &command, .signalSemaphoreCount = 1, .pSignalSemaphores = &complete};
+                .pCommandBuffers = &command, .waitSemaphoreCount = g->frame_acquire_waited ? 0u : 1u,
+                .pWaitSemaphores = &frame->acquire, .pWaitDstStageMask = &wait_stage,
+                .signalSemaphoreCount = 1, .pSignalSemaphores = &complete};
             result = vkQueueSubmit(g->queue, 1, &submit, frame->fence);
+            if (result == VK_SUCCESS) g->frame_acquire_waited = true;
         }
         if (result != VK_SUCCESS) {
             (void)wait_and_retire(g);
@@ -5329,9 +5592,15 @@ void frame_end(Gpu *g) {
         return;
     }
     if (result == VK_SUCCESS) {
+        VkPipelineStageFlags wait_stage = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT |
+                                          VK_PIPELINE_STAGE_TRANSFER_BIT |
+                                          VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
         VkSubmitInfo submit = { .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount = 1, .pCommandBuffers = &command,
+                                .waitSemaphoreCount = g->frame_acquire_waited ? 0u : 1u,
+                                .pWaitSemaphores = &g->image_available, .pWaitDstStageMask = &wait_stage,
                                 .signalSemaphoreCount = 1, .pSignalSemaphores = &g->render_complete };
         result = vkQueueSubmit(g->queue, 1, &submit, VK_NULL_HANDLE);
+        if (result == VK_SUCCESS) g->frame_acquire_waited = true;
     }
     if (result == VK_SUCCESS) {
         VkPresentInfoKHR present = { .sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR, .waitSemaphoreCount = 1,
@@ -7437,9 +7706,18 @@ bool gpu_cmd_end_and_submit(Gpu *g, GpuCmd *cmd) {
     if (!g || !cmd || cmd->gpu != g) return false;
     bool ok = !cmd->failed && !cmd->active_subpass && vkEndCommandBuffer(cmd->command) == VK_SUCCESS;
     if (ok) {
-        VkSubmitInfo submit = { .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount = 1, .pCommandBuffers = &cmd->command };
+        VkPipelineStageFlags wait_stage = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT |
+                                          VK_PIPELINE_STAGE_TRANSFER_BIT |
+                                          VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
+        VkSemaphore acquire = VK_NULL_HANDLE;
+        if (g->frame_active && !g->frame_acquire_waited)
+            acquire = g->async_frames ? g->frames[g->frame_slot].acquire : g->image_available;
+        VkSubmitInfo submit = { .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount = 1, .pCommandBuffers = &cmd->command,
+                                .waitSemaphoreCount = acquire ? 1u : 0u, .pWaitSemaphores = &acquire,
+                                .pWaitDstStageMask = &wait_stage };
         VkResult r = vkQueueSubmit(g->queue, 1, &submit, VK_NULL_HANDLE);
         if (r != VK_SUCCESS) { fail(g, "explicit command submission failed"); ok = false; }
+        else if (acquire) g->frame_acquire_waited = true;
     } else {
         fail(g, "explicit command buffer recording failed");
     }

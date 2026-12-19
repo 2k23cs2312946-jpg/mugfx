@@ -201,9 +201,24 @@ typedef struct ImageView {
     uint32_t           sampled_id, storage_id; /* 0 = no shader reaches this view that way */
 } ImageView;
 
+typedef struct SubAlloc {
+    uint32_t        heap;
+    uint64_t        offset, size;
+    struct SubAlloc *next;
+} SubAlloc;
+
+typedef struct SubHeap {
+    VkDeviceMemory memory;
+    void          *mapped;
+    uint64_t       size, bump;
+    uint32_t       memory_type;
+    SubAlloc      *free_list;
+} SubHeap;
+
 typedef struct ImageSlot {
     VkImage        image;
     VkDeviceMemory memory; /* null for swapchain images, which are not ours */
+    SubAlloc      *suballoc; /* non-null when memory is a suballocation */
     ImageView      views[MAX_IMAGE_VIEWS];
     Sync           sync[MAX_MIPS];
     FormatInfo     format;
@@ -226,12 +241,21 @@ struct GpuAliasHeap {
     uint64_t       size;
 };
 
+typedef struct BufRangeSync {
+    uint64_t offset, size;
+    Sync     sync;
+} BufRangeSync;
+
+#define MAX_BUF_RANGES 8
+
 typedef struct BufferSlot {
     VkBuffer       buffer;
     VkDeviceMemory memory;
+    SubAlloc      *suballoc;
     void          *mapped;
     uint64_t       address, size;
-    Sync           sync;
+    BufRangeSync   ranges[MAX_BUF_RANGES];
+    uint32_t       range_count;
     uint32_t       gen;
 } BufferSlot;
 
@@ -303,6 +327,7 @@ typedef struct Retired {
     uint32_t        storage_ids[MAX_IMAGE_VIEWS];
     uint32_t        view_count; /* zero for everything that is not an image */
     VkDeviceMemory  memory;
+    SubAlloc       *suballoc;
     VkSampler       sampler;
     VkPipeline      pipeline;
     VkCommandBuffer cmd;
@@ -451,6 +476,9 @@ struct Gpu {
      * presented has been re-acquired, and until then that present may still
      * hold the semaphore. */
     VkSemaphore    swap_rendered[MAX_SWAP_IMAGES];
+    VkFence        swap_present[MAX_SWAP_IMAGES];
+    bool           swap_present_pending[MAX_SWAP_IMAGES];
+    bool           swapchain_maintenance1;
     uint32_t       swap_count, swap_index;
     bool           swap_stale;
     /* A surface without a size of its own takes the swapchain's, and the
@@ -478,6 +506,8 @@ struct Gpu {
     PipeSlot    pipes[MAX_PIPELINES];
     VkEvent     events[64];
     uint32_t    event_gen[64];
+    SubHeap     subheaps[32];
+    uint32_t    subheap_count;
     Variant     variants[MAX_VARIANTS];
     uint32_t    shader_count, variant_count;
     bool        compiler_missing; /* slangc was looked for once and is not there */
@@ -556,6 +586,8 @@ static ImageSlot *image_slot(const Gpu *g, Image img)
  * 3. TIMELINE AND RETIREMENT
  * ==========================================================================*/
 
+static void suballoc_free(Gpu *g, SubAlloc *a);
+
 /* Reads how far the GPU has got and frees everything that was waiting on it. */
 static void timeline_poll(Gpu *g)
 {
@@ -578,7 +610,8 @@ static void timeline_poll(Gpu *g)
         }
         vkDestroyBuffer(g->device, r->buffer, NULL);
         vkDestroyImage(g->device, r->image, NULL);
-        vkFreeMemory(g->device, r->memory, NULL);
+        if (r->memory) vkFreeMemory(g->device, r->memory, NULL);
+        suballoc_free(g, r->suballoc);
         vkDestroySampler(g->device, r->sampler, NULL);
         vkDestroyPipeline(g->device, r->pipeline, NULL);
         if (r->cmd)
@@ -793,49 +826,115 @@ static void sync_image(Gpu *g, ImageSub sub, VkImageLayout layout, VkPipelineSta
     }
 }
 
-/* Buffers are tracked whole: a range inside the device arena is synchronised
- * as the arena. That is conservative and never wrong. */
-static void sync_buffer(Gpu *g, Buffer buffer, VkPipelineStageFlags2 stages, VkAccessFlags2 access, bool write)
+/* Buffers track subranges so a copy or readback does not barrier unrelated
+ * bytes of a large arena buffer. Overlapping requests are merged conservatively
+ * into one tracked span; disjoint ranges stay independent. */
+static void sync_buffer(Gpu *g, Buffer buffer, uint64_t offset, uint64_t size,
+                        VkPipelineStageFlags2 stages, VkAccessFlags2 access, bool write)
 {
-    BufferSlot             *b            = buffer_slot(g, buffer);
-    Sync                   *sync         = &b->sync;
-    bool                    more_readers = !write && !sync->written;
-    VkBufferMemoryBarrier2 *barrier;
+    BufferSlot *b = buffer_slot(g, buffer);
+    uint64_t    lo, hi;
+    uint32_t    i, kept = 0, overlap = 0;
+    uint64_t    span_lo = UINT64_MAX, span_hi = 0;
+    VkPipelineStageFlags2 src_stages = 0;
+    VkAccessFlags2        src_access = 0;
+    bool                  any_write = false, more_readers = !write;
+    uint32_t              existing_barrier = UINT32_MAX;
 
-    if (sync->epoch == g->epoch)
+    if (offset > b->size) offset = b->size;
+    if (size > b->size - offset) size = b->size - offset;
+    if (!size) return;
+    lo = offset;
+    hi = offset + size;
+    for (i = 0; i < b->range_count; ++i)
     {
-        barrier                 = &g->buffer_barriers[sync->barrier];
-        barrier->dstStageMask  |= stages;
-        barrier->dstAccessMask |= access;
-        sync->stages           |= stages;
-        sync->access           |= access;
-        sync->written          |= write;
+        BufRangeSync *r = &b->ranges[i];
+        if (r->offset >= hi || r->offset + r->size <= lo) continue;
+        overlap++;
+        if (r->offset < span_lo) span_lo = r->offset;
+        if (r->offset + r->size > span_hi) span_hi = r->offset + r->size;
+        src_stages |= r->sync.stages;
+        src_access |= r->sync.access;
+        any_write |= r->sync.written != 0;
+        more_readers = more_readers && !r->sync.written;
+        if (r->sync.epoch == g->epoch && r->sync.barrier != UINT32_MAX && existing_barrier == UINT32_MAX)
+            existing_barrier = r->sync.barrier;
+    }
+
+    if (!overlap)
+    {
+        if (b->range_count == MAX_BUF_RANGES)
+        {
+            /* The table is full: coalesce into one whole-buffer tracked span,
+             * preserving every producer stage/access in the barrier. */
+            for (i = 0; i < b->range_count; ++i) {
+                src_stages |= b->ranges[i].sync.stages;
+                src_access |= b->ranges[i].sync.access;
+                any_write |= b->ranges[i].sync.written != 0;
+            }
+            bool need = src_stages && (write || any_write || (stages & ~src_stages) || (access & ~src_access));
+            uint32_t barrier = UINT32_MAX;
+            if (need) {
+                MU_ASSERT(g->buffer_barrier_count < MAX_BUFFER_USES);
+                g->buffer_barriers[g->buffer_barrier_count] = (VkBufferMemoryBarrier2){
+                    .sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2,
+                    .srcStageMask = src_stages, .srcAccessMask = src_access,
+                    .dstStageMask = stages, .dstAccessMask = access,
+                    .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                    .buffer = b->buffer, .offset = 0, .size = VK_WHOLE_SIZE };
+                barrier = g->buffer_barrier_count++;
+            }
+            b->ranges[0] = (BufRangeSync){ .offset = 0, .size = b->size,
+                .sync = { .stages = stages | (!write && !any_write ? src_stages : 0),
+                          .access = access | (!write && !any_write ? src_access : 0),
+                          .written = write, .epoch = g->epoch, .barrier = barrier } };
+            b->range_count = 1;
+            return;
+        }
+        b->ranges[b->range_count++] = (BufRangeSync){ .offset = lo, .size = size,
+            .sync = { .stages = stages, .access = access, .written = write, .epoch = g->epoch, .barrier = UINT32_MAX } };
         return;
     }
-    if (more_readers && !(stages & ~sync->stages) && !(access & ~sync->access))
-        return;
 
-    /* a buffer nobody has touched has nothing to wait for */
-    if (sync->stages)
+    if (lo < span_lo) span_lo = lo;
+    if (hi > span_hi) span_hi = hi;
+    bool need_barrier = src_stages && (write || any_write || (stages & ~src_stages) || (access & ~src_access));
+    if (existing_barrier != UINT32_MAX)
+    {
+        VkBufferMemoryBarrier2 *barrier = &g->buffer_barriers[existing_barrier];
+        uint64_t old_end = barrier->offset + (barrier->size == VK_WHOLE_SIZE ? b->size : barrier->size);
+        if (span_lo < barrier->offset) barrier->offset = span_lo;
+        if (span_hi > old_end) barrier->size = span_hi - barrier->offset;
+        barrier->dstStageMask |= stages;
+        barrier->dstAccessMask |= access;
+        barrier->srcStageMask |= src_stages;
+        barrier->srcAccessMask |= src_access;
+    }
+    else if (need_barrier)
     {
         MU_ASSERT(g->buffer_barrier_count < MAX_BUFFER_USES);
         g->buffer_barriers[g->buffer_barrier_count] = (VkBufferMemoryBarrier2){
-            .sType               = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2,
-            .srcStageMask        = sync->stages,
-            .srcAccessMask       = sync->access,
-            .dstStageMask        = stages,
-            .dstAccessMask       = access,
-            .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-            .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-            .buffer              = b->buffer,
-            .size                = VK_WHOLE_SIZE,
-        };
-        sync->epoch   = g->epoch;
-        sync->barrier = g->buffer_barrier_count++;
+            .sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2,
+            .srcStageMask = src_stages, .srcAccessMask = src_access,
+            .dstStageMask = stages, .dstAccessMask = access,
+            .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+            .buffer = b->buffer, .offset = span_lo, .size = span_hi - span_lo };
+        existing_barrier = g->buffer_barrier_count++;
     }
-    sync->stages  = stages | (more_readers ? sync->stages : 0);
-    sync->access  = access | (more_readers ? sync->access : 0);
-    sync->written = write;
+
+    /* Remove overlapped entries and insert the merged span. */
+    for (i = 0; i < b->range_count; ++i)
+    {
+        BufRangeSync *r = &b->ranges[i];
+        if (r->offset >= hi || r->offset + r->size <= lo) b->ranges[kept++] = *r;
+    }
+    if (kept == MAX_BUF_RANGES) kept = MAX_BUF_RANGES - 1;
+    b->ranges[kept++] = (BufRangeSync){ .offset = span_lo, .size = span_hi - span_lo,
+        .sync = { .stages = stages | (more_readers ? src_stages : 0),
+                  .access = access | (more_readers ? src_access : 0),
+                  .written = write, .epoch = g->epoch,
+                  .barrier = existing_barrier } };
+    b->range_count = kept;
 }
 
 static void barriers_flush(Gpu *g, VkCommandBuffer cmd)
@@ -868,6 +967,8 @@ Gpu *gpu_create(const GpuDesc *desc)
     static const char *const INSTANCE_EXTENSIONS[] = {
         VK_EXT_DEBUG_UTILS_EXTENSION_NAME, /* index 0: see debug_utils below */
         VK_KHR_SURFACE_EXTENSION_NAME,
+        VK_KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME,
+        VK_EXT_SURFACE_MAINTENANCE_1_EXTENSION_NAME,
         "VK_KHR_xcb_surface",
         "VK_KHR_xlib_surface",
         "VK_KHR_wayland_surface",
@@ -892,8 +993,9 @@ Gpu *gpu_create(const GpuDesc *desc)
         VkPhysicalDeviceVulkan12Features                 v12;
         VkPhysicalDeviceVulkan13Features                 v13;
         VkPhysicalDeviceExtendedDynamicState3FeaturesEXT eds3;
+        VkPhysicalDeviceSwapchainMaintenance1FeaturesEXT maint1;
         uint32_t                                         queue_family, timestamp_bits;
-        bool                                             swapchain_ext, eds3_ext;
+        bool                                             swapchain_ext, eds3_ext, maint1_ext;
         int                                              score;
     } candidate, chosen;
     Gpu                    *g = MU_CALLOC(1, sizeof *g);
@@ -907,7 +1009,7 @@ Gpu *gpu_create(const GpuDesc *desc)
     uint32_t                layer_count = 64, device_count = 16, extension_count, family_count, enabled_count = 0;
     uint32_t                sampled_count, sampler_count, storage_count;
     uint32_t                i, j;
-    bool                    validation = false;
+    bool                    validation = false, surface_maint1_ext = false, have_caps2 = false;
 
     g->desc             = *desc;
     g->desc.width       = desc->width ? desc->width : 1280;
@@ -936,12 +1038,18 @@ Gpu *gpu_create(const GpuDesc *desc)
     extension_count = 1024;
     vkEnumerateInstanceExtensionProperties(NULL, &extension_count, extensions);
     for (i = 0; i < MU_ARRAY_COUNT(INSTANCE_EXTENSIONS); ++i)
+    {
+        bool surface_maint1 = !strcmp(INSTANCE_EXTENSIONS[i], VK_EXT_SURFACE_MAINTENANCE_1_EXTENSION_NAME);
         for (j = 0; j < extension_count; ++j)
             if (!strcmp(extensions[j].extensionName, INSTANCE_EXTENSIONS[i]))
             {
+                if (surface_maint1 && !have_caps2) continue;
                 enabled_extensions[enabled_count++]  = INSTANCE_EXTENSIONS[i];
                 g->debug_utils                      |= i == 0;
+                have_caps2         |= !strcmp(INSTANCE_EXTENSIONS[i], VK_KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME);
+                surface_maint1_ext |= surface_maint1;
             }
+    }
     {
         VkValidationFeatureEnableEXT feature_enable = desc->enable_debug_printf ? VK_VALIDATION_FEATURE_ENABLE_DEBUG_PRINTF_EXT
                                                                                 : VK_VALIDATION_FEATURE_ENABLE_GPU_ASSISTED_EXT;
@@ -1013,8 +1121,14 @@ Gpu *gpu_create(const GpuDesc *desc)
             {
                 candidate.swapchain_ext |= !strcmp(extensions[j].extensionName, VK_KHR_SWAPCHAIN_EXTENSION_NAME);
                 candidate.eds3_ext      |= !strcmp(extensions[j].extensionName, VK_EXT_EXTENDED_DYNAMIC_STATE_3_EXTENSION_NAME);
+                candidate.maint1_ext    |= !strcmp(extensions[j].extensionName, VK_EXT_SWAPCHAIN_MAINTENANCE_1_EXTENSION_NAME);
             }
-            candidate.v13.pNext = candidate.eds3_ext ? &candidate.eds3 : NULL;
+            candidate.maint1 = (VkPhysicalDeviceSwapchainMaintenance1FeaturesEXT){ .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SWAPCHAIN_MAINTENANCE_1_FEATURES_EXT };
+            if (candidate.eds3_ext) {
+                candidate.eds3 = (VkPhysicalDeviceExtendedDynamicState3FeaturesEXT){ .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTENDED_DYNAMIC_STATE_3_FEATURES_EXT,
+                    .pNext = candidate.maint1_ext ? &candidate.maint1 : NULL };
+                candidate.v13.pNext = &candidate.eds3;
+            } else candidate.v13.pNext = candidate.maint1_ext ? &candidate.maint1 : NULL;
             vkGetPhysicalDeviceProperties2(devices[i], &candidate.props);
             vkGetPhysicalDeviceFeatures2(devices[i], &candidate.features);
 
@@ -1061,6 +1175,7 @@ Gpu *gpu_create(const GpuDesc *desc)
     g->physical      = chosen.device;
     g->queue_family  = chosen.queue_family;
     g->swapchain_ext = chosen.swapchain_ext;
+    g->swapchain_maintenance1 = surface_maint1_ext && chosen.maint1_ext && chosen.maint1.swapchainMaintenance1;
     g->anisotropy    = chosen.features.features.samplerAnisotropy;
     g->statistics    = desc->enable_pipeline_stats && chosen.features.features.pipelineStatisticsQuery;
     g->timestamps    = chosen.timestamp_bits && chosen.props.properties.limits.timestampPeriod > 0.0f;
@@ -1129,9 +1244,14 @@ Gpu *gpu_create(const GpuDesc *desc)
             .shaderDrawParameters = VK_TRUE,
             .multiview            = chosen.v11.multiview,
         };
+        VkPhysicalDeviceSwapchainMaintenance1FeaturesEXT enabled_maint1 = {
+            .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SWAPCHAIN_MAINTENANCE_1_FEATURES_EXT,
+            .pNext = &v11,
+            .swapchainMaintenance1 = VK_TRUE,
+        };
         VkPhysicalDeviceFeatures2 features = {
             .sType    = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2,
-            .pNext    = &v11,
+            .pNext    = g->swapchain_maintenance1 ? (void *)&enabled_maint1 : (void *)&v11,
             .features = {
                 .samplerAnisotropy                    = have->samplerAnisotropy,
                 .multiDrawIndirect                    = have->multiDrawIndirect,
@@ -1165,7 +1285,7 @@ Gpu *gpu_create(const GpuDesc *desc)
             .queueCount       = 1,
             .pQueuePriorities = &priority,
         };
-        const char        *device_extensions[2];
+        const char        *device_extensions[3];
         VkDeviceCreateInfo info = {
             .sType                   = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,
             .pNext                   = &features,
@@ -1178,6 +1298,8 @@ Gpu *gpu_create(const GpuDesc *desc)
             device_extensions[info.enabledExtensionCount++] = VK_KHR_SWAPCHAIN_EXTENSION_NAME;
         if (g->eds3)
             device_extensions[info.enabledExtensionCount++] = VK_EXT_EXTENDED_DYNAMIC_STATE_3_EXTENSION_NAME;
+        if (g->swapchain_maintenance1)
+            device_extensions[info.enabledExtensionCount++] = VK_EXT_SWAPCHAIN_MAINTENANCE_1_EXTENSION_NAME;
         VK_CHECK(vkCreateDevice(g->physical, &info, NULL, &g->device));
         volkLoadDevice(g->device);
         vkGetDeviceQueue(g->device, g->queue_family, 0, &g->queue);
@@ -1532,12 +1654,21 @@ void gpu_destroy(Gpu *g)
         for (j = 0; j < g->images[i].view_count; ++j)
             vkDestroyImageView(g->device, g->images[i].views[j].view, NULL);
         vkDestroyImage(g->device, g->images[i].image, NULL);
-        vkFreeMemory(g->device, g->images[i].memory, NULL);
+        if (g->images[i].memory) vkFreeMemory(g->device, g->images[i].memory, NULL);
+        MU_FREE(g->images[i].suballoc);
     }
     for (i = 0; i < MAX_BUFFERS; ++i)
     {
         vkDestroyBuffer(g->device, g->buffers[i].buffer, NULL);
-        vkFreeMemory(g->device, g->buffers[i].memory, NULL);
+        if (g->buffers[i].memory) vkFreeMemory(g->device, g->buffers[i].memory, NULL);
+        MU_FREE(g->buffers[i].suballoc);
+    }
+    for (i = 0; i < g->subheap_count; ++i)
+    {
+        SubAlloc *a = g->subheaps[i].free_list;
+        while (a) { SubAlloc *next = a->next; MU_FREE(a); a = next; }
+        if (g->subheaps[i].mapped) vkUnmapMemory(g->device, g->subheaps[i].memory);
+        vkFreeMemory(g->device, g->subheaps[i].memory, NULL);
     }
     for (i = 0; i < MAX_BINDLESS_SAMPLERS; ++i)
         vkDestroySampler(g->device, g->samplers[i].sampler, NULL);
@@ -1616,6 +1747,17 @@ void gpu_wait_idle(Gpu *g)
  * 7. BUFFERS AND ARENAS
  * ==========================================================================*/
 
+static uint32_t choose_memory_type(Gpu *g, VkMemoryRequirements requirements, VkMemoryPropertyFlags required, VkMemoryPropertyFlags preferred)
+{
+    VkMemoryPropertyFlags wanted[2] = { required | preferred, required };
+    uint32_t              pass, i;
+    for (pass = 0; pass < 2; ++pass)
+        for (i = 0; i < g->memory.memoryTypeCount; ++i)
+            if ((requirements.memoryTypeBits & (1u << i)) && (g->memory.memoryTypes[i].propertyFlags & wanted[pass]) == wanted[pass])
+                return i;
+    return UINT32_MAX;
+}
+
 /* Dedicated allocation. Takes the lowest memory type that has `required` and
  * `preferred`, or failing that the lowest with `required` alone. */
 static VkDeviceMemory memory_allocate(Gpu *g, VkMemoryRequirements requirements, VkMemoryPropertyFlags required, VkMemoryPropertyFlags preferred, bool device_address)
@@ -1630,20 +1772,98 @@ static VkDeviceMemory memory_allocate(Gpu *g, VkMemoryRequirements requirements,
         .allocationSize  = requirements.size,
         .memoryTypeIndex = UINT32_MAX,
     };
-    VkMemoryPropertyFlags wanted[2] = { required | preferred, required };
     VkDeviceMemory        memory;
-    uint32_t              pass, i;
 
-    /* loosest pass first and indices downwards: the last assignment is the
-     * lowest index of the strictest pass that matched anything */
-    for (pass = 2; pass-- > 0;)
-        for (i = g->memory.memoryTypeCount; i-- > 0;)
-            if ((requirements.memoryTypeBits & (1u << i)) && (g->memory.memoryTypes[i].propertyFlags & wanted[pass]) == wanted[pass])
-                info.memoryTypeIndex = i;
+    info.memoryTypeIndex = choose_memory_type(g, requirements, required, preferred);
     if (info.memoryTypeIndex == UINT32_MAX)
         gpu_fatal("no memory type offers properties 0x%x for a %llu byte allocation", required, (unsigned long long)requirements.size);
     VK_CHECK(vkAllocateMemory(g->device, &info, NULL, &memory));
     return memory;
+}
+
+static SubAlloc *suballoc_allocate(Gpu *g, VkMemoryRequirements requirements, VkMemoryPropertyFlags required, VkMemoryPropertyFlags preferred)
+{
+    uint32_t type = choose_memory_type(g, requirements, required, preferred);
+    SubHeap *heap = NULL;
+    SubAlloc *a;
+    uint32_t i;
+
+    if (type == UINT32_MAX)
+        gpu_fatal("no memory type offers properties 0x%x for a %llu byte allocation", required, (unsigned long long)requirements.size);
+    for (i = 0; i < g->subheap_count; ++i)
+    {
+        if (g->subheaps[i].memory_type != type) continue;
+        heap = &g->subheaps[i];
+        /* Reuse a freed block whose offset satisfies this resource's alignment. */
+        for (SubAlloc **link = &heap->free_list; *link; link = &(*link)->next)
+        {
+            SubAlloc *b = *link;
+            if (b->offset % requirements.alignment || b->size < requirements.size)
+                continue;
+            uint64_t tail_offset = MU_ALIGN_UP(b->offset + requirements.size, requirements.alignment);
+            if (tail_offset < b->offset + b->size)
+            {
+                SubAlloc *tail = MU_MALLOC(sizeof *tail);
+                if (!tail) break;
+                *tail = (SubAlloc){ .heap = b->heap, .offset = tail_offset, .size = b->offset + b->size - tail_offset };
+                b->size = requirements.size;
+                tail->next = b->next;
+                b->next = tail;
+            }
+            *link = b->next;
+            b->next = NULL;
+            return b;
+        }
+        uint64_t offset = MU_ALIGN_UP(heap->bump, requirements.alignment);
+        if (offset <= heap->size && requirements.size <= heap->size - offset)
+        {
+            a = MU_MALLOC(sizeof *a);
+            if (a) {
+                heap->bump = offset + requirements.size;
+                *a = (SubAlloc){ .heap = i, .offset = offset, .size = requirements.size };
+                return a;
+            }
+        }
+    }
+
+    if (g->subheap_count == MU_ARRAY_COUNT(g->subheaps))
+        gpu_fatal("all %u suballocation heaps are in use", g->subheap_count);
+    heap = &g->subheaps[g->subheap_count];
+    uint64_t slab = MU_MAX(requirements.size, (uint64_t)MU_MB(16));
+    VkMemoryAllocateFlagsInfo flags_info = {
+        .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_FLAGS_INFO,
+        .flags = VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT,
+    };
+    VkMemoryAllocateInfo info = {
+        .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
+        .pNext = &flags_info,
+        .allocationSize = slab,
+        .memoryTypeIndex = type,
+    };
+    VK_CHECK(vkAllocateMemory(g->device, &info, NULL, &heap->memory));
+    heap->mapped = NULL;
+    heap->size = slab;
+    heap->bump = 0;
+    heap->memory_type = type;
+    heap->free_list = NULL;
+    if (g->memory.memoryTypes[type].propertyFlags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT)
+        VK_CHECK(vkMapMemory(g->device, heap->memory, 0, VK_WHOLE_SIZE, 0, &heap->mapped));
+    i = g->subheap_count++;
+    uint64_t offset = MU_ALIGN_UP(0, requirements.alignment);
+    if (requirements.size > slab - offset) gpu_fatal("suballocation heap too small");
+    heap->bump = offset + requirements.size;
+    a = MU_MALLOC(sizeof *a);
+    if (!a) gpu_fatal("out of host memory for suballocation");
+    *a = (SubAlloc){ .heap = i, .offset = offset, .size = requirements.size };
+    return a;
+}
+
+static void suballoc_free(Gpu *g, SubAlloc *a)
+{
+    if (!a) return;
+    SubHeap *heap = &g->subheaps[a->heap];
+    a->next = heap->free_list;
+    heap->free_list = a;
 }
 
 Buffer buffer_create(Gpu *g, const BufferDesc *desc)
@@ -1671,12 +1891,12 @@ Buffer buffer_create(Gpu *g, const BufferDesc *desc)
     vkGetBufferMemoryRequirements(g->device, b->buffer, &requirements);
     /* host memory is read back as well as written, so it should be cached:
      * reading a write-combined mapping is two orders of magnitude slower */
-    b->memory = desc->host_visible ? memory_allocate(g, requirements, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
-                                                     VK_MEMORY_PROPERTY_HOST_CACHED_BIT, true)
-                                   : memory_allocate(g, requirements, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, 0, true);
-    VK_CHECK(vkBindBufferMemory(g->device, b->buffer, b->memory, 0));
-    if (desc->host_visible)
-        VK_CHECK(vkMapMemory(g->device, b->memory, 0, VK_WHOLE_SIZE, 0, &b->mapped));
+    b->suballoc = suballoc_allocate(g, requirements,
+        desc->host_visible ? VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT : VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
+        desc->host_visible ? VK_MEMORY_PROPERTY_HOST_CACHED_BIT : 0);
+    b->memory = VK_NULL_HANDLE;
+    VK_CHECK(vkBindBufferMemory(g->device, b->buffer, g->subheaps[b->suballoc->heap].memory, b->suballoc->offset));
+    b->mapped = desc->host_visible ? (char *)g->subheaps[b->suballoc->heap].mapped + b->suballoc->offset : NULL;
 
     address_info.buffer = b->buffer;
     b->address          = vkGetBufferDeviceAddress(g->device, &address_info);
@@ -1705,6 +1925,7 @@ void buffer_destroy(Gpu *g, Buffer b)
     r         = retire(g);
     r->buffer = slot->buffer;
     r->memory = slot->memory;
+    r->suballoc = slot->suballoc;
     *slot     = (BufferSlot){ .gen = slot->gen + 1 };
     mu_id_pool_destroy_id(&g->buffer_ids, b.index);
 }
@@ -1941,17 +2162,20 @@ static void image_build(Gpu *g, ImageSlot *s, GpuAliasHeap *heap, uint64_t heap_
     VK_CHECK(vkCreateImage(g->device, &info, NULL, &s->image));
     if (heap)
     {
-        s->memory  = VK_NULL_HANDLE;
-        s->aliased = true;
+        s->memory   = VK_NULL_HANDLE;
+        s->suballoc = NULL;
+        s->aliased  = true;
         VK_CHECK(vkBindImageMemory(g->device, s->image, heap->memory, heap_offset));
     }
     else
     {
         vkGetImageMemoryRequirements(g->device, s->image, &requirements);
         /* a transient attachment never leaves the tile on GPUs that can keep it there */
-        s->memory  = memory_allocate(g, requirements, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, desc->transient ? VK_MEMORY_PROPERTY_LAZILY_ALLOCATED_BIT : 0, false);
-        s->aliased = false;
-        VK_CHECK(vkBindImageMemory(g->device, s->image, s->memory, 0));
+        s->suballoc = suballoc_allocate(g, requirements, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
+                                        desc->transient ? VK_MEMORY_PROPERTY_LAZILY_ALLOCATED_BIT : 0);
+        s->memory   = VK_NULL_HANDLE;
+        s->aliased  = false;
+        VK_CHECK(vkBindImageMemory(g->device, s->image, g->subheaps[s->suballoc->heap].memory, s->suballoc->offset));
     }
     s->width   = width;
     s->height  = height;
@@ -2017,6 +2241,7 @@ static void images_follow_frame(Gpu *g)
         r             = retire(g);
         r->image      = s->image;
         r->memory     = s->memory;
+        r->suballoc   = s->suballoc;
         r->view_count = s->view_count;
         for (j = 0; j < s->view_count; ++j)
             r->views[j] = s->views[j].view;
@@ -2084,10 +2309,11 @@ void image_destroy(Gpu *g, Image img)
 
     if (!HANDLE_VALID(img)) /* like free(NULL) */
         return;
-    MU_ASSERT(s->memory || s->aliased); /* the frame image belongs to the swapchain */
+    MU_ASSERT(s->memory || s->aliased || s->suballoc); /* the frame image belongs to the swapchain */
     r             = retire(g);
     r->image      = s->image;
     r->memory     = s->aliased ? VK_NULL_HANDLE : s->memory;
+    r->suballoc   = s->suballoc;
     r->view_count = s->view_count;
     for (i = 0; i < s->view_count; ++i)
     {
@@ -2487,7 +2713,18 @@ static void swapchain_release(Gpu *g)
     ImageSlot *s;
     uint32_t   i, j;
 
-    VK_CHECK(vkQueueWaitIdle(g->queue));
+    if (g->swapchain_maintenance1) {
+        /* Present fences tell us when the presentation engine has let go of a
+         * swapchain image. Avoid draining unrelated work on the queue. */
+        timeline_wait(g, g->submitted);
+        for (i = 0; i < g->swap_count; ++i)
+            if (g->swap_present_pending[i] && g->swap_present[i]) {
+                VK_CHECK(vkWaitForFences(g->device, 1, &g->swap_present[i], VK_TRUE, UINT64_MAX));
+                g->swap_present_pending[i] = false;
+            }
+    } else {
+        VK_CHECK(vkQueueWaitIdle(g->queue));
+    }
     for (i = 0; i < g->swap_count; ++i)
     {
         s = image_slot(g, g->swap_images[i]);
@@ -2499,8 +2736,13 @@ static void swapchain_release(Gpu *g)
     /* the KHR entry points only exist when the extension was enabled */
     if (g->swapchain)
         vkDestroySwapchainKHR(g->device, g->swapchain, NULL);
-    for (i = 0; i < g->swap_count; ++i)
-        vkDestroySemaphore(g->device, g->swap_rendered[i], NULL);
+    for (i = 0; i < g->swap_count; ++i) {
+        if (g->swap_rendered[i]) vkDestroySemaphore(g->device, g->swap_rendered[i], NULL);
+        if (g->swap_present[i]) vkDestroyFence(g->device, g->swap_present[i], NULL);
+        g->swap_rendered[i] = VK_NULL_HANDLE;
+        g->swap_present[i] = VK_NULL_HANDLE;
+        g->swap_present_pending[i] = false;
+    }
     g->swapchain  = VK_NULL_HANDLE;
     g->swap_count = 0;
 }
@@ -2566,6 +2808,7 @@ static void swapchain_create(Gpu *g)
     {
         VkSwapchainCreateInfoKHR info = {
             .sType            = VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR,
+            .flags            = g->swapchain_maintenance1 ? VK_SWAPCHAIN_CREATE_DEFERRED_MEMORY_ALLOCATION_BIT_EXT : 0,
             .surface          = g->surface,
             .minImageCount    = MU_MIN(caps.minImageCount + 1, caps.maxImageCount ? caps.maxImageCount : UINT32_MAX),
             .imageFormat      = format.format,
@@ -2616,6 +2859,10 @@ static void swapchain_create(Gpu *g)
         g->swap_images[i] = (Image){ index, s->gen };
         /* the semaphore this image's presents wait on: see swap_rendered */
         VK_CHECK(vkCreateSemaphore(g->device, &semaphore_info, NULL, &g->swap_rendered[i]));
+        if (g->swapchain_maintenance1) {
+            VkFenceCreateInfo present_fence = { .sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO, .flags = VK_FENCE_CREATE_SIGNALED_BIT };
+            VK_CHECK(vkCreateFence(g->device, &present_fence, NULL, &g->swap_present[i]));
+        }
     }
     images_follow_frame(g); /* swapchain_release() has waited for the queue */
 }
@@ -2768,8 +3015,21 @@ void frame_end(Gpu *g)
 
     if (g->swapchain)
     {
+        VkSwapchainPresentFenceInfoEXT fence_info = {
+            .sType = VK_STRUCTURE_TYPE_SWAPCHAIN_PRESENT_FENCE_INFO_EXT,
+            .swapchainCount = 1,
+            .pFences = &g->swap_present[g->swap_index],
+        };
+        if (g->swapchain_maintenance1 && g->swap_present[g->swap_index]) {
+            VK_CHECK(vkResetFences(g->device, 1, &g->swap_present[g->swap_index]));
+            g->swap_present_pending[g->swap_index] = true;
+            fence_info.pNext = present.pNext;
+            present.pNext = &fence_info;
+        }
         result        = vkQueuePresentKHR(g->queue, &present);
         g->swap_stale = g->swap_stale || result == VK_ERROR_OUT_OF_DATE_KHR || result == VK_SUBOPTIMAL_KHR;
+        if (result != VK_SUCCESS && result != VK_SUBOPTIMAL_KHR)
+            g->swap_present_pending[g->swap_index] = false;
         if (result != VK_SUCCESS && !g->swap_stale)
             gpu_fatal("vkQueuePresentKHR returned VkResult %d", (int)result);
     }
@@ -2793,12 +3053,107 @@ Format frame_format(const Gpu *g)
 
 /* One attachment: its barrier and its VkRenderingAttachmentInfo. Colour and
  * depth differ only in layout, stage and access, which the caller passes in. */
+static Variant *desktop_variant(Gpu *g, Pipe pipe_handle, const VkFormat *colors, uint32_t color_count,
+                                VkFormat depth, VkFormat stencil, uint32_t samples, DrawState s,
+                                const VkBool32 *color_integer)
+{
+    static const uint8_t TOPOLOGY_CLASS[] = { [TOPO_TRI] = TOPO_TRI, [TOPO_TRI_STRIP] = TOPO_TRI, [TOPO_LINE] = TOPO_LINE, [TOPO_POINT] = TOPO_POINT };
+    static const VkPrimitiveTopology TOPOLOGIES[] = {
+        [TOPO_TRI] = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, [TOPO_TRI_STRIP] = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP,
+        [TOPO_LINE] = VK_PRIMITIVE_TOPOLOGY_LINE_LIST, [TOPO_POINT] = VK_PRIMITIVE_TOPOLOGY_POINT_LIST,
+    };
+    static const VkPipelineColorBlendAttachmentState BLENDS[] = {
+        [BLEND_OPAQUE] = { .blendEnable = VK_FALSE },
+        [BLEND_ALPHA] = { VK_TRUE, VK_BLEND_FACTOR_SRC_ALPHA, VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA, VK_BLEND_OP_ADD,
+                          VK_BLEND_FACTOR_ONE, VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA, VK_BLEND_OP_ADD, 0 },
+        [BLEND_PREMUL] = { VK_TRUE, VK_BLEND_FACTOR_ONE, VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA, VK_BLEND_OP_ADD,
+                           VK_BLEND_FACTOR_ONE, VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA, VK_BLEND_OP_ADD, 0 },
+        [BLEND_ADD] = { VK_TRUE, VK_BLEND_FACTOR_ONE, VK_BLEND_FACTOR_ONE, VK_BLEND_OP_ADD,
+                        VK_BLEND_FACTOR_ONE, VK_BLEND_FACTOR_ONE, VK_BLEND_OP_ADD, 0 },
+    };
+    PipeSlot *pipe = &g->pipes[pipe_handle.index];
+    VariantKey key;
+    Variant *variant = NULL;
+    MU_ASSERT(g && pipe_handle.index < MAX_PIPELINES);
+    VkPipelineColorBlendAttachmentState blends[MAX_COLOR_ATTACHMENTS];
+    uint32_t i;
+
+    MU_ASSERT(pipe->gen == pipe_handle.gen && pipe->refs && pipe->key.vertex);
+    memset(blends, 0, sizeof blends);
+    for (i = 0; i < color_count; ++i)
+    {
+        blends[i] = BLENDS[(color_integer && color_integer[i]) ? BLEND_OPAQUE : s.blend];
+        blends[i].colorWriteMask = i < 4 ? (s.write_mask >> (4 * i)) & 0xfu : 0xfu;
+    }
+    memset(&key, 0, sizeof key);
+    memcpy(key.colors, colors, sizeof key.colors);
+    key.depth = depth;
+    key.color_count = color_count;
+    key.pipe = pipe_handle.index;
+    key.pipe_gen = pipe_handle.gen;
+    key.state.samples = (uint8_t)samples & g->static_state.samples;
+    key.state.blend = s.blend & g->static_state.blend;
+    key.state.write_mask = s.write_mask & g->static_state.write_mask;
+    key.state.topology = TOPOLOGY_CLASS[s.topology];
+    for (i = 0; i < g->variant_count; ++i)
+        if (!memcmp(&g->variants[i].key, &key, sizeof key)) return &g->variants[i];
+
+    VkPipelineShaderStageCreateInfo stages[2] = {
+        { .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_VERTEX_BIT,
+          .module = g->shaders[pipe->key.vertex].module, .pName = pipe->key.entries[0] },
+        { .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_FRAGMENT_BIT,
+          .module = g->shaders[pipe->key.fragment].module, .pName = pipe->key.entries[1] },
+    };
+    VkPipelineVertexInputStateCreateInfo vertex_input = { .sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO };
+    VkPipelineInputAssemblyStateCreateInfo assembly = { .sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO,
+        .topology = TOPOLOGIES[TOPOLOGY_CLASS[s.topology]] };
+    VkPipelineViewportStateCreateInfo viewport = { .sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO, .viewportCount = 1, .scissorCount = 1 };
+    VkPipelineRasterizationStateCreateInfo raster = { .sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO,
+        .polygonMode = VK_POLYGON_MODE_FILL, .frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE, .lineWidth = 1.0f };
+    VkPipelineMultisampleStateCreateInfo multisample = { .sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
+        .rasterizationSamples = (VkSampleCountFlagBits)samples };
+    VkPipelineDepthStencilStateCreateInfo depth_stencil = { .sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO };
+    VkPipelineColorBlendStateCreateInfo blend = { .sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO,
+        .attachmentCount = color_count, .pAttachments = blends };
+    VkDynamicState dynamics[12] = {
+        VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR, VK_DYNAMIC_STATE_CULL_MODE, VK_DYNAMIC_STATE_FRONT_FACE,
+        VK_DYNAMIC_STATE_PRIMITIVE_TOPOLOGY, VK_DYNAMIC_STATE_DEPTH_TEST_ENABLE, VK_DYNAMIC_STATE_DEPTH_WRITE_ENABLE,
+        VK_DYNAMIC_STATE_DEPTH_COMPARE_OP, VK_DYNAMIC_STATE_RASTERIZATION_SAMPLES_EXT,
+        VK_DYNAMIC_STATE_COLOR_BLEND_ENABLE_EXT, VK_DYNAMIC_STATE_COLOR_BLEND_EQUATION_EXT, VK_DYNAMIC_STATE_COLOR_WRITE_MASK_EXT,
+    };
+    VkPipelineDynamicStateCreateInfo dynamic = { .sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO,
+        .dynamicStateCount = !g->eds3 ? 8 : color_count ? 12 : 9, .pDynamicStates = dynamics };
+    VkPipelineCreationFeedback feedback[3] = { { 0 } };
+    VkPipelineCreationFeedbackCreateInfo feedback_info = {
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_CREATION_FEEDBACK_CREATE_INFO,
+        .pPipelineCreationFeedback = &feedback[0], .pipelineStageCreationFeedbackCount = 1 + (pipe->key.fragment != SHADER_NONE),
+        .pPipelineStageCreationFeedbacks = &feedback[1],
+    };
+    VkPipelineRenderingCreateInfo rendering = {
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO, .pNext = &feedback_info, .viewMask = pipe->key.view_mask,
+        .colorAttachmentCount = color_count, .pColorAttachmentFormats = colors, .depthAttachmentFormat = depth, .stencilAttachmentFormat = stencil,
+    };
+    VkGraphicsPipelineCreateInfo info = {
+        .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO, .pNext = &rendering,
+        .stageCount = 1 + (pipe->key.fragment != SHADER_NONE), .pStages = stages,
+        .pVertexInputState = &vertex_input, .pInputAssemblyState = &assembly, .pViewportState = &viewport,
+        .pRasterizationState = &raster, .pMultisampleState = &multisample, .pDepthStencilState = &depth_stencil,
+        .pColorBlendState = &blend, .pDynamicState = &dynamic, .layout = g->layout,
+    };
+    if (g->variant_count == MAX_VARIANTS) gpu_fatal("all %d pipeline variants are in use", MAX_VARIANTS);
+    variant = &g->variants[g->variant_count++];
+    variant->key = key;
+    VK_CHECK(vkCreateGraphicsPipelines(g->device, g->pipeline_cache, 1, &info, NULL, &variant->pipeline));
+    g->pipeline_added |= (feedback[0].flags & CACHE_HIT) != CACHE_HIT;
+    name_object(g, VK_OBJECT_TYPE_PIPELINE, (uint64_t)variant->pipeline, pipe->name);
+    return variant;
+}
+
 /* Resolves the VkPipeline for (pipe, attachments, static state), binds it when
  * it changed, and emits the dynamic state when the DrawState changed. */
 static void pass_apply(Pass *p)
 {
     /* the pipeline bakes in the class; the member is dynamic */
-    static const uint8_t             TOPOLOGY_CLASS[] = { [TOPO_TRI] = TOPO_TRI, [TOPO_TRI_STRIP] = TOPO_TRI, [TOPO_LINE] = TOPO_LINE, [TOPO_POINT] = TOPO_POINT };
     static const VkPrimitiveTopology TOPOLOGIES[]     = {
         [TOPO_TRI]       = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,
         [TOPO_TRI_STRIP] = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP,
@@ -2828,12 +3183,10 @@ static void pass_apply(Pass *p)
     Gpu                                *g       = p->g;
     PipeSlot                           *pipe    = &g->pipes[p->pipe.index];
     DrawState                           s       = p->state;
-    Variant                            *variant = NULL;
     VkPipelineColorBlendAttachmentState blends[MAX_COLOR_ATTACHMENTS];
     VkColorBlendEquationEXT             equations[MAX_COLOR_ATTACHMENTS];
     VkColorComponentFlags               masks[MAX_COLOR_ATTACHMENTS];
     VkBool32                            enables[MAX_COLOR_ATTACHMENTS];
-    VariantKey                          key;
     uint32_t                            i;
 
     MU_ASSERT(pipe->gen == p->pipe.gen && pipe->refs && pipe->key.vertex);
@@ -2851,122 +3204,8 @@ static void pass_apply(Pass *p)
                                                               blends[i].srcAlphaBlendFactor, blends[i].dstAlphaBlendFactor, blends[i].alphaBlendOp };
     }
 
-    /* the key holds only what this device cannot change after the fact */
-    memset(&key, 0, sizeof key);
-    memcpy(key.colors, p->color_formats, sizeof key.colors);
-    key.depth            = p->depth_format;
-    key.color_count      = p->color_count;
-    key.pipe             = p->pipe.index;
-    key.pipe_gen         = p->pipe.gen;
-    key.state.samples    = (uint8_t)p->samples & g->static_state.samples;
-    key.state.blend      = s.blend & g->static_state.blend;
-    key.state.write_mask = s.write_mask & g->static_state.write_mask;
-    key.state.topology   = TOPOLOGY_CLASS[s.topology];
-    for (i = 0; i < g->variant_count; ++i)
-        if (!memcmp(&g->variants[i].key, &key, sizeof key))
-            variant = &g->variants[i];
-
-    if (!variant)
-    {
-        VkPipelineShaderStageCreateInfo stages[2] = {
-            { .sType  = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
-              .stage  = VK_SHADER_STAGE_VERTEX_BIT,
-              .module = g->shaders[pipe->key.vertex].module,
-              .pName  = pipe->key.entries[0] },
-            { .sType  = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
-              .stage  = VK_SHADER_STAGE_FRAGMENT_BIT,
-              .module = g->shaders[pipe->key.fragment].module,
-              .pName  = pipe->key.entries[1] },
-        };
-        /* empty on purpose: shaders pull their vertices, so vertex layout is never a pipeline axis */
-        VkPipelineVertexInputStateCreateInfo   vertex_input = { .sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO };
-        VkPipelineInputAssemblyStateCreateInfo assembly     = {
-            .sType    = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO,
-            .topology = TOPOLOGIES[TOPOLOGY_CLASS[s.topology]],
-        };
-        VkPipelineViewportStateCreateInfo viewport = {
-            .sType         = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO,
-            .viewportCount = 1,
-            .scissorCount  = 1,
-        };
-        VkPipelineRasterizationStateCreateInfo raster = {
-            .sType       = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO,
-            .polygonMode = VK_POLYGON_MODE_FILL,
-            .frontFace   = VK_FRONT_FACE_COUNTER_CLOCKWISE,
-            .lineWidth   = 1.0f,
-        };
-        VkPipelineMultisampleStateCreateInfo multisample = {
-            .sType                = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
-            .rasterizationSamples = (VkSampleCountFlagBits)p->samples,
-        };
-        VkPipelineDepthStencilStateCreateInfo depth_stencil = { .sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO };
-        VkPipelineColorBlendStateCreateInfo   blend         = {
-            .sType           = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO,
-            .attachmentCount = p->color_count,
-            .pAttachments    = blends,
-        };
-        /* The first 8 are Vulkan 1.3 core; the last 4 need extended dynamic
-         * state 3. The three blend states have nothing to act on in a
-         * depth-only pass, and Vulkan then forbids declaring them. */
-        VkDynamicState dynamics[12] = {
-            VK_DYNAMIC_STATE_VIEWPORT,
-            VK_DYNAMIC_STATE_SCISSOR,
-            VK_DYNAMIC_STATE_CULL_MODE,
-            VK_DYNAMIC_STATE_FRONT_FACE,
-            VK_DYNAMIC_STATE_PRIMITIVE_TOPOLOGY,
-            VK_DYNAMIC_STATE_DEPTH_TEST_ENABLE,
-            VK_DYNAMIC_STATE_DEPTH_WRITE_ENABLE,
-            VK_DYNAMIC_STATE_DEPTH_COMPARE_OP,
-            VK_DYNAMIC_STATE_RASTERIZATION_SAMPLES_EXT,
-            VK_DYNAMIC_STATE_COLOR_BLEND_ENABLE_EXT,
-            VK_DYNAMIC_STATE_COLOR_BLEND_EQUATION_EXT,
-            VK_DYNAMIC_STATE_COLOR_WRITE_MASK_EXT,
-        };
-        VkPipelineDynamicStateCreateInfo dynamic = {
-            .sType             = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO,
-            .dynamicStateCount = !g->eds3 ? 8 : p->color_count ? 12 : 9,
-            .pDynamicStates    = dynamics,
-        };
-        VkPipelineCreationFeedback           feedback[3]   = { { 0 } }; /* the pipeline, then its stages */
-        VkPipelineCreationFeedbackCreateInfo feedback_info = {
-            .sType                              = VK_STRUCTURE_TYPE_PIPELINE_CREATION_FEEDBACK_CREATE_INFO,
-            .pPipelineCreationFeedback          = &feedback[0],
-            .pipelineStageCreationFeedbackCount = 1 + (pipe->key.fragment != SHADER_NONE),
-            .pPipelineStageCreationFeedbacks    = &feedback[1],
-        };
-        VkPipelineRenderingCreateInfo rendering = {
-            .sType                   = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO,
-            .pNext                   = &feedback_info,
-            .viewMask                = pipe->key.view_mask,
-            .colorAttachmentCount    = p->color_count,
-            .pColorAttachmentFormats = p->color_formats,
-            .depthAttachmentFormat   = p->depth_format,
-            .stencilAttachmentFormat = p->stencil_format,
-        };
-        VkGraphicsPipelineCreateInfo info = {
-            .sType               = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
-            .pNext               = &rendering,
-            .stageCount          = 1 + (pipe->key.fragment != SHADER_NONE), /* no fragment shader: depth only */
-            .pStages             = stages,
-            .pVertexInputState   = &vertex_input,
-            .pInputAssemblyState = &assembly,
-            .pViewportState      = &viewport,
-            .pRasterizationState = &raster,
-            .pMultisampleState   = &multisample,
-            .pDepthStencilState  = &depth_stencil,
-            .pColorBlendState    = &blend,
-            .pDynamicState       = &dynamic,
-            .layout              = g->layout,
-        };
-
-        if (g->variant_count == MAX_VARIANTS)
-            gpu_fatal("all %d pipeline variants are in use", MAX_VARIANTS);
-        variant      = &g->variants[g->variant_count++];
-        variant->key = key;
-        VK_CHECK(vkCreateGraphicsPipelines(g->device, g->pipeline_cache, 1, &info, NULL, &variant->pipeline));
-        g->pipeline_added |= (feedback[0].flags & CACHE_HIT) != CACHE_HIT; /* one more for gpu_destroy to keep */
-        name_object(g, VK_OBJECT_TYPE_PIPELINE, (uint64_t)variant->pipeline, pipe->name);
-    }
+    Variant *variant = desktop_variant(g, p->pipe, p->color_formats, p->color_count,
+        p->depth_format, p->stencil_format, p->samples, s, p->color_integer);
 
     if (variant->pipeline != p->bound)
     {
@@ -2995,6 +3234,37 @@ static void pass_apply(Pass *p)
     p->applied       = s;
     p->applied_valid = true;
     p->run_open      = false;
+}
+
+bool pipe_prewarm(Gpu *g, Pipe pipe_handle, const PipeWarmDesc *desc)
+{
+    VkFormat colors[MAX_COLOR_ATTACHMENTS];
+    VkBool32 color_integer[MAX_COLOR_ATTACHMENTS];
+    uint32_t i, samples;
+    PipeSlot *pipe;
+    VkFormat depth_vk, stencil_vk = VK_FORMAT_UNDEFINED;
+
+    if (!g || !desc || !HANDLE_VALID(pipe_handle) || pipe_handle.index >= MAX_PIPELINES) return false;
+    pipe = &g->pipes[pipe_handle.index];
+    if (!pipe->refs || !pipe->key.vertex || desc->color_count > MAX_COLOR_ATTACHMENTS) return false;
+    samples = desc->samples ? desc->samples : (desc->state.samples ? desc->state.samples : 1);
+    memset(colors, 0, sizeof colors);
+    memset(color_integer, 0, sizeof color_integer);
+    for (i = 0; i < desc->color_count; ++i)
+    {
+        if (desc->colors[i] == FMT_NONE || (unsigned)desc->colors[i] >= FMT_COUNT) return false;
+        colors[i] = g->formats[desc->colors[i]].vk;
+        color_integer[i] = g->formats[desc->colors[i]].integer != 0;
+    }
+    depth_vk = VK_FORMAT_UNDEFINED;
+    if (desc->depth != FMT_NONE) {
+        if ((unsigned)desc->depth >= FMT_COUNT) return false;
+        depth_vk = g->formats[desc->depth].vk;
+        if (g->formats[desc->depth].aspect & VK_IMAGE_ASPECT_STENCIL_BIT) stencil_vk = depth_vk;
+    }
+    (void)desktop_variant(g, pipe_handle, colors, desc->color_count, depth_vk, stencil_vk, samples,
+                          desc->state, color_integer);
+    return true;
 }
 
 void bind_pipe(Pass *p, Pipe pipe)
@@ -3287,8 +3557,8 @@ void copy_buffer(Upload *u, Range dst, Range src)
 
     MU_ASSERT(u->open && dst.offset + bytes <= db->size && src.offset + bytes <= sb->size);
     cmd = cmd_open(g);
-    sync_buffer(g, src.buffer, VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_READ_BIT, false);
-    sync_buffer(g, dst.buffer, VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT, true);
+    sync_buffer(g, src.buffer, src.offset, bytes, VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_READ_BIT, false);
+    sync_buffer(g, dst.buffer, dst.offset, bytes, VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT, true);
     barriers_flush(g, cmd);
     vkCmdCopyBuffer(cmd, sb->buffer, db->buffer, 1, &region);
     u->wrote_buffers = true;
@@ -3431,7 +3701,7 @@ Readback *readback_buffer(Gpu *g, Range src, DataSpan dst)
     VkBufferCopy    region = { .srcOffset = src.offset, .size = MU_MIN(src.size, (uint64_t)dst.size) };
 
     MU_ASSERT(!g->pass.open);
-    sync_buffer(g, src.buffer, VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_READ_BIT, false);
+    sync_buffer(g, src.buffer, src.offset, region.size, VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_READ_BIT, false);
     barriers_flush(g, cmd);
     vkCmdCopyBuffer(cmd, buffer_slot(g, src.buffer)->buffer, buffer_slot(g, r->staging)->buffer, 1, &region);
     flush(g);

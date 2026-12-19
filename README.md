@@ -7,7 +7,7 @@
 | **desktop** | `desktop/` | A Vulkan 1.3 layer (`vk.h`/`vk.c`) with an X11/Wayland GLFW platform layer and a toon demo. | `make` → `desktop/build/toon` |
 | **mobile** | `mobile/` | `vk_mobile`, a mobile-first Vulkan API (`vk_mobile.h`/`vk_mobile.c`) plus regression tests. | `make TARGET=mobile` → `mobile/build/libvk_mobile.a` |
 | **UI toolkit** | `mui/` | Optional retained-mode UI toolkit built on `vk_mobile`, with a gallery example and tests. | `make -C mui` |
-| **example** | `desktop/main.c`, `mui/examples/` | The only demos kept in this repository. | see above |
+| **example** | `desktop/main.c`, `desktop/examples/`, `mui/examples/` | Desktop toon demo, showcase scenes (including cozy scenes), and the MUI gallery. | see above |
 
 Applications are separate repositories. This repo does not ship an Android APK,
 an app launcher, or app-specific assets. Little Garden is the reference launcher
@@ -29,6 +29,7 @@ make WAYLAND=1     # desktop/build/toon, Wayland only
 make run           # open a window
 make shot          # render to a file, no window or display
 make check         # headless end-to-end test of vk.c
+make examples      # build the desktop showcase demos (cozy scenes + art studies)
 ```
 
 See `desktop/README.md`; the C style rules are in `mu_lib/AGENTS.md`.

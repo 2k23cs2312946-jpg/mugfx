@@ -667,6 +667,17 @@ DrawState draw_state_opaque(uint8_t samples, uint8_t cull);
 DrawState draw_state_alpha(uint8_t samples, uint8_t cull);
 DrawState draw_state_depth(uint8_t samples);
 
+// Precompile a graphics pipeline variant for known attachment formats/state
+// during load, before the first frame records a draw with it.
+typedef struct PipeWarmDesc {
+    Format    colors[MAX_COLOR_ATTACHMENTS];
+    uint32_t  color_count;
+    Format    depth;
+    uint32_t  samples; /* 0 = state.samples, or 1 */
+    DrawState state;
+} PipeWarmDesc;
+bool pipe_prewarm(Gpu *g, Pipe pipe, const PipeWarmDesc *desc);
+
 static inline uint64_t draw_sort_key(uint32_t pipe_id, DrawState s) {
     uint64_t key = 0;
 

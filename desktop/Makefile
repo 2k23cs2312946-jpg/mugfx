@@ -58,7 +58,7 @@ PLATFORM_FLAGS :=
 endif
 GLFW_OBJ := $(GLFW_SRC:%=build/glfw/%.o)
 
-EXAMPLES := stylized_fantasy atmospheric_minimalism illustrative_nature painterly_fantasy geometric_diorama soft_stylized ligne_claire mushroom_diorama soft_water infinite_landscape snow_world squishy_creatures
+EXAMPLES := stylized_fantasy atmospheric_minimalism illustrative_nature painterly_fantasy geometric_diorama soft_stylized ligne_claire mushroom_diorama soft_water infinite_landscape snow_world squishy_creatures cozy_cabin autumn_lake_house hygge_nook
 EXAMPLE_BINS := $(EXAMPLES:%=build/examples/%)
 
 all: build/toon

@@ -11,12 +11,15 @@
 
 TARGET ?= desktop
 
-.PHONY: all desktop mobile mui run shot check clean help
+.PHONY: all desktop mobile mui examples run shot check clean help
 
 all: $(TARGET)
 
 desktop:
 	$(MAKE) -C desktop
+
+examples:
+	$(MAKE) -C desktop examples
 
 mobile:
 	$(MAKE) -C mobile
@@ -38,5 +41,6 @@ help:
 	@echo "  make WAYLAND=1       build the desktop demo for Wayland"
 	@echo "  make TARGET=mobile   build the mobile library: mobile/libvk_mobile.a"
 	@echo "  make TARGET=mui      build the optional UI toolkit and gallery"
+	@echo "  make examples        build the desktop showcase demos"
 	@echo "  make run | shot | check   desktop demo helpers"
 	@echo "  make clean"

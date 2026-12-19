@@ -38,6 +38,35 @@ In the window: drag or arrow keys orbit, `O` ink lines, `B` bloom, `H` hatching,
 - `--stats 1` prints per-pass GPU times, counters and notes on exit, and the
   scene pass split into objects, petals and sky.
 
+### Example scenes
+
+`make examples` builds the standalone showcase demos into `build/examples/`.
+They share `examples/showcase_app.h` and `examples/art_styles.slang` and use
+the same `vk.h` + `fg.h` + `platform.h` stack as `toon`.
+
+    make examples
+    ./build/examples/cozy_cabin
+    ./build/examples/cozy_cabin --shot examples/shots/cozy_cabin.png --frames 8
+
+Cozy scenes added alongside the art-style studies:
+
+| Example | What it shows |
+|---|---|
+| `cozy_cabin.c` | **Snowfall Cabin** — a twilight island cabin with glowing windows, chimney smoke, snow-laden pines, frozen pond, snowman and drifting snow |
+| `autumn_lake_house.c` | **Autumn Lake House** — a golden-hour lakeside tea house, terracotta roof, dock and rowboat, red/amber trees, string lights, floating lanterns, lily pads and tumbling leaves |
+| `hygge_nook.c` | **Hygge Reading Nook** — a cutaway interior with a crackling fireplace, caramel armchair and throw, bookshelf, floor lamp, starry window, coffee table with steaming mug, sleeping cat and mantel fairy lights |
+
+The original art-style studies remain: `stylized_fantasy.c`,
+`atmospheric_minimalism.c`, `illustrative_nature.c`, `painterly_fantasy.c`,
+`geometric_diorama.c`, `soft_stylized.c`, `ligne_claire.c`,
+`mushroom_diorama.c`, `soft_water.c`, `infinite_landscape.c`,
+`snow_world.c` and `squishy_creatures.c`.
+
+All examples take `--shot out.png --width N --height N --msaa 1|2|4|8`,
+`--frames N` and `--validate 0|1`. In a window, drag to orbit, use the wheel
+to zoom, `Space` to pause and `Esc` to quit. Run them from `desktop/` so the
+relative shader path resolves.
+
 ### X11 or Wayland
 
 `build/toon` is built for one window system. `WAYLAND=1` picks Wayland, and has to
@@ -81,7 +110,8 @@ in, so the demo runs without Slang installed; it then says once that edits to
 | `platform.c` | `platform.h` on GLFW, and the only file that includes GLFW; keys and mouse reach the program as a `mu_input` state |
 | `shaders/` | `scene` (cel shading, shadow, petals), `sky`, `frame` (bloom, ink, composite), `compute` (paper, petal simulation), `shared` (the ABI) |
 | `tests/smoke.c` | headless test of the `vk.h` API: buffer and image uploads, mips, a mip drawn from the one above it, a mip written by compute, MSAA resolve, a depth-only pass, depth tested and sampled in one pass, viewport and scissor, compute, indirect draws and dispatch, readbacks, arenas, handle reuse, images that follow the frame, stats, notes and scopes |
-| `Makefile` | `toon`, `smoke`, `run`, `shot`, `check`, `clean`; `WAYLAND=1` |
+| `examples/` | standalone showcase demos and `art_styles.slang`: the twelve art-style studies plus the new cozy scenes (`cozy_cabin`, `autumn_lake_house`, `hygge_nook`) and their screenshots in `examples/shots/` |
+| `Makefile` | `toon`, `examples`, `smoke`, `run`, `shot`, `check`, `clean`; `WAYLAND=1` |
 | `external/` | vendored: `mu_lib` (https://github.com/abhinavpatel00/mu_lib- at `b1d750c`), GLFW 3.6.0, volk, the Vulkan headers |
 
 ## The frame
