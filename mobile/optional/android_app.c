@@ -506,4 +506,155 @@ bool app_data_path(struct android_app *native, const char *file, char *out, size
     return n > 0 && (size_t)n < out_cap;
 }
 
+static bool jni_clear_exc(JNIEnv *env) {
+    if ((*env)->ExceptionCheck(env)) {
+        (*env)->ExceptionClear(env);
+        return true;
+    }
+    return false;
+}
+
+bool app_device_info(struct android_app *native, AppDeviceInfo *out) {
+    if (!out) return false;
+    memset(out, 0, sizeof *out);
+    out->battery_pct = 255u;
+    if (!native || !native->activity || !native->activity->vm || !native->activity->clazz)
+        return false;
+
+    JavaVM *vm = native->activity->vm;
+    JNIEnv *env = NULL;
+    bool attached = false;
+    if ((*vm)->GetEnv(vm, (void **)&env, JNI_VERSION_1_6) != JNI_OK) {
+        if ((*vm)->AttachCurrentThread(vm, &env, NULL) != JNI_OK || !env)
+            return false;
+        attached = true;
+    }
+
+    jobject ctx = native->activity->clazz;
+    jclass cls_ctx = (*env)->GetObjectClass(env, ctx);
+    if (!cls_ctx || jni_clear_exc(env)) goto done;
+
+    /* --- Battery sticky intent --- */
+    jclass cls_if = (*env)->FindClass(env, "android/content/IntentFilter");
+    if (cls_if && !jni_clear_exc(env)) {
+        jmethodID m_if_ctor = (*env)->GetMethodID(env, cls_if, "<init>", "(Ljava/lang/String;)V");
+        jstring s_action = (*env)->NewStringUTF(env, "android.intent.action.BATTERY_CHANGED");
+        jobject filter = (m_if_ctor && s_action) ? (*env)->NewObject(env, cls_if, m_if_ctor, s_action) : NULL;
+        jmethodID m_reg = (*env)->GetMethodID(env, cls_ctx, "registerReceiver",
+            "(Landroid/content/BroadcastReceiver;Landroid/content/IntentFilter;)Landroid/content/Intent;");
+        if (filter && m_reg && !jni_clear_exc(env)) {
+            jobject intent = (*env)->CallObjectMethod(env, ctx, m_reg, NULL, filter);
+            if (intent && !jni_clear_exc(env)) {
+                jclass cls_intent = (*env)->GetObjectClass(env, intent);
+                jmethodID m_int = cls_intent ? (*env)->GetMethodID(env, cls_intent, "getIntExtra", "(Ljava/lang/String;I)I") : NULL;
+                if (m_int && !jni_clear_exc(env)) {
+                    jstring k_lvl = (*env)->NewStringUTF(env, "level");
+                    jstring k_scl = (*env)->NewStringUTF(env, "scale");
+                    jstring k_sts = (*env)->NewStringUTF(env, "status");
+                    jstring k_hlt = (*env)->NewStringUTF(env, "health");
+                    jstring k_tmp = (*env)->NewStringUTF(env, "temperature");
+                    jint lvl = (*env)->CallIntMethod(env, intent, m_int, k_lvl, -1);
+                    jint scl = (*env)->CallIntMethod(env, intent, m_int, k_scl, -1);
+                    jint sts = (*env)->CallIntMethod(env, intent, m_int, k_sts, -1);
+                    jint hlt = (*env)->CallIntMethod(env, intent, m_int, k_hlt, -1);
+                    jint tmp = (*env)->CallIntMethod(env, intent, m_int, k_tmp, 0);
+                    if (!jni_clear_exc(env)) {
+                        if (lvl >= 0 && scl > 0) {
+                            int pct = (lvl * 100) / scl;
+                            out->battery_pct = (uint8_t)(pct < 0 ? 0 : (pct > 100 ? 100 : pct));
+                        }
+                        if (sts == 2 /* CHARGING */ || sts == 5 /* FULL */)
+                            out->flags |= (1u << 1);
+                        switch (hlt) {
+                            case 2: out->battery_health = 1u; break; /* GOOD */
+                            case 3: out->battery_health = 2u; break; /* OVERHEAT */
+                            case 4: out->battery_health = 3u; break; /* DEAD */
+                            case 5: out->battery_health = 4u; break; /* OVER_VOLTAGE */
+                            case 7: out->battery_health = 5u; break; /* COLD */
+                            default: out->battery_health = 0u; break;
+                        }
+                        if (tmp > -1000 && tmp < 2000) out->temp_deci_c = (int16_t)tmp;
+                        out->flags |= (1u << 0);
+                    }
+                    if (k_lvl) (*env)->DeleteLocalRef(env, k_lvl);
+                    if (k_scl) (*env)->DeleteLocalRef(env, k_scl);
+                    if (k_sts) (*env)->DeleteLocalRef(env, k_sts);
+                    if (k_hlt) (*env)->DeleteLocalRef(env, k_hlt);
+                    if (k_tmp) (*env)->DeleteLocalRef(env, k_tmp);
+                }
+                if (cls_intent) (*env)->DeleteLocalRef(env, cls_intent);
+                (*env)->DeleteLocalRef(env, intent);
+            }
+        }
+        if (filter) (*env)->DeleteLocalRef(env, filter);
+        if (s_action) (*env)->DeleteLocalRef(env, s_action);
+        (*env)->DeleteLocalRef(env, cls_if);
+    }
+
+    /* --- PowerManager (low-power + API>=29 thermal status) --- */
+    jmethodID m_svc = (*env)->GetMethodID(env, cls_ctx, "getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;");
+    if (m_svc && !jni_clear_exc(env)) {
+        jstring s_pwr = (*env)->NewStringUTF(env, "power");
+        jobject pm = s_pwr ? (*env)->CallObjectMethod(env, ctx, m_svc, s_pwr) : NULL;
+        if (pm && !jni_clear_exc(env)) {
+            jclass cls_pm = (*env)->GetObjectClass(env, pm);
+            if (cls_pm && !jni_clear_exc(env)) {
+                jmethodID m_save = (*env)->GetMethodID(env, cls_pm, "isPowerSaveMode", "()Z");
+                if (m_save && !jni_clear_exc(env)) {
+                    jboolean low = (*env)->CallBooleanMethod(env, pm, m_save);
+                    if (!jni_clear_exc(env) && low) out->flags |= (1u << 2);
+                }
+                if (native->activity->sdkVersion >= 29) {
+                    jmethodID m_th = (*env)->GetMethodID(env, cls_pm, "getCurrentThermalStatus", "()I");
+                    if (m_th && !jni_clear_exc(env)) {
+                        jint th = (*env)->CallIntMethod(env, pm, m_th);
+                        if (!jni_clear_exc(env) && th >= 0) {
+                            out->thermal_state = (uint8_t)(th > 4 ? 4 : th);
+                        }
+                    }
+                }
+                (*env)->DeleteLocalRef(env, cls_pm);
+            }
+            (*env)->DeleteLocalRef(env, pm);
+        }
+        if (s_pwr) (*env)->DeleteLocalRef(env, s_pwr);
+
+        /* --- ActivityManager totalMem -> coarse perf tier --- */
+        jstring s_act = (*env)->NewStringUTF(env, "activity");
+        jobject am = s_act ? (*env)->CallObjectMethod(env, ctx, m_svc, s_act) : NULL;
+        if (am && !jni_clear_exc(env)) {
+            jclass cls_am = (*env)->GetObjectClass(env, am);
+            jclass cls_mi = (*env)->FindClass(env, "android/app/ActivityManager$MemoryInfo");
+            if (cls_am && cls_mi && !jni_clear_exc(env)) {
+                jmethodID m_mi_ctor = (*env)->GetMethodID(env, cls_mi, "<init>", "()V");
+                jmethodID m_get_mi = (*env)->GetMethodID(env, cls_am, "getMemoryInfo",
+                    "(Landroid/app/ActivityManager$MemoryInfo;)V");
+                jfieldID f_tot = (*env)->GetFieldID(env, cls_mi, "totalMem", "J");
+                jobject mi = m_mi_ctor ? (*env)->NewObject(env, cls_mi, m_mi_ctor) : NULL;
+                if (mi && m_get_mi && f_tot && !jni_clear_exc(env)) {
+                    (*env)->CallVoidMethod(env, am, m_get_mi, mi);
+                    jlong total = (*env)->GetLongField(env, mi, f_tot);
+                    if (!jni_clear_exc(env) && total > 0) {
+                        uint64_t mb = (uint64_t)total / (1024u * 1024u);
+                        uint64_t div64 = mb / 64u;
+                        out->ram_mb_div64 = (uint16_t)(div64 > 65535u ? 65535u : div64);
+                        out->perf_tier = (mb >= 6000u) ? 3u : ((mb >= 3500u) ? 2u : 1u);
+                        out->flags |= (1u << 0);
+                    }
+                }
+                if (mi) (*env)->DeleteLocalRef(env, mi);
+            }
+            if (cls_mi) (*env)->DeleteLocalRef(env, cls_mi);
+            if (cls_am) (*env)->DeleteLocalRef(env, cls_am);
+            (*env)->DeleteLocalRef(env, am);
+        }
+        if (s_act) (*env)->DeleteLocalRef(env, s_act);
+    }
+
+    (*env)->DeleteLocalRef(env, cls_ctx);
+done:
+    if (attached) (*vm)->DetachCurrentThread(vm);
+    return (out->flags & (1u << 0)) != 0u;
+}
+
 #endif // __ANDROID__

@@ -97,5 +97,20 @@ void     app_asset_free(DataSpan asset);
 ShaderId app_shader(Gpu *g, struct android_app *native, const char *rel_path, StageFlags stage);
 bool     app_data_path(struct android_app *native, const char *file, char *out, size_t out_cap);
 
+// Coarse read-only battery/thermal/RAM snapshot for diagnostics & adaptive UX.
+// Flags match mu_telemetry.h (MU_DEV_F_*, MU_BATT_*, MU_THERM_*, MU_TIER_*).
+typedef struct AppDeviceInfo {
+    uint8_t  battery_pct;    // 0..100, or 255 if unknown
+    uint8_t  battery_health; // 0=unknown, 1=good, 2=overheat, 3=dead, 4=over_volt, 5=cold
+    uint8_t  thermal_state;  // 0=none, 1=light, 2=moderate, 3=severe, 4=critical
+    uint8_t  perf_tier;      // 0=unknown, 1=low, 2=mid, 3=high
+    uint8_t  flags;          // bit0=valid, bit1=charging, bit2=low_power
+    uint8_t  reserved_[3];
+    int16_t  temp_deci_c;    // tenths of degrees C (e.g. 345 => 34.5C)
+    uint16_t ram_mb_div64;   // total RAM in 64 MiB units
+} AppDeviceInfo;
+
+bool app_device_info(struct android_app *native, AppDeviceInfo *out);
+
 #endif // __ANDROID__
 #endif // MUGFX_ANDROID_APP_H
