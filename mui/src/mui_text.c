@@ -334,6 +334,7 @@ static void run_evict_one(MuiCtx *ui) {
     }
 }
 
+#if !MUI_WITH_SHAPING
 /* Monospace 5x7 fallback shaping (no usable TTF): fixed 0.6em advance. */
 static void shape_face_mono(uint16_t font_id, float size_dp, const char *span,
                             uint32_t len, MuiShapedRun *run) {
@@ -362,6 +363,7 @@ static void shape_face_mono(uint16_t font_id, float size_dp, const char *span,
     }
     run->width = pen;
 }
+#endif
 
 /* shape one font face into a fresh run (Latin: per-char index + kerning) */
 static void shape_face(MuiCtx *ui, uint16_t font_id, MuiFontSlot *f,
