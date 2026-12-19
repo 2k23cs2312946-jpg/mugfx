@@ -9,6 +9,7 @@
 
 #define MU_ESCAPE /* gpu_raw_device, pass_raw_cmd */
 #include "../fg.h"
+#include "shaders_smoke.h"
 
 #define STB_IMAGE_WRITE_IMPLEMENTATION
 #include "../external/glfw/deps/stb_image_write.h"
@@ -281,12 +282,12 @@ int main(void)
     errors   += arena_alias(g, ARENA_TRANSIENT, instances, 128, 64).offset != instances.offset;
     errors   += arena_alias(g, ARENA_TRANSIENT, instances, 512, 64).offset == instances.offset;
 
-    vs      = shader_load(g, &(ShaderDesc){ .path = "tests/smoke.slang", .entry = "vs_main", .stage = STAGE_VERTEX });
-    fs      = shader_load(g, &(ShaderDesc){ .path = "tests/smoke.slang", .entry = "fs_main", .stage = STAGE_FRAGMENT });
-    fs_tint = shader_load(g, &(ShaderDesc){ .path = "tests/smoke.slang", .entry = "fs_tint", .stage = STAGE_FRAGMENT });
-    vs_fsq  = shader_load(g, &(ShaderDesc){ .path = "tests/smoke.slang", .entry = "vs_fullscreen", .stage = STAGE_VERTEX });
-    fs_blit = shader_load(g, &(ShaderDesc){ .path = "tests/smoke.slang", .entry = "fs_blit", .stage = STAGE_FRAGMENT });
-    cs      = shader_load(g, &(ShaderDesc){ .path = "tests/smoke.slang", .entry = "cs_pattern", .stage = STAGE_COMPUTE });
+    vs      = shader_load_blob(g, &SH_SMOKE_VS_MAIN);
+    fs      = shader_load_blob(g, &SH_SMOKE_FS_MAIN);
+    fs_tint = shader_load_blob(g, &SH_SMOKE_FS_TINT);
+    vs_fsq  = shader_load_blob(g, &SH_SMOKE_VS_FULLSCREEN);
+    fs_blit = shader_load_blob(g, &SH_SMOKE_FS_BLIT);
+    cs      = shader_load_blob(g, &SH_SMOKE_CS_PATTERN);
     pipe_scene   = pipe_graphics(g, vs, fs);
     pipe_tint    = pipe_graphics(g, vs, fs_tint);
     pipe_depth   = pipe_create(g, &(PipeDesc){ .name = "depth only", .vertex = vs }); /* no fragment shader */

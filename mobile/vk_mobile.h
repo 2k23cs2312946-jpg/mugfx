@@ -896,7 +896,20 @@ typedef struct ShaderDesc {
     uint32_t define_count;
 } ShaderDesc;
 
+typedef struct ShaderBlob {
+    DataSpan    code;
+    const char *entry;
+    StageFlags  stage;
+    const char *source_path; /* optional: used only if MU_SHADER_REBUILD=1 and source/spv exists */
+} ShaderBlob;
+#define MU_SHADER_BLOB_DEFINED 1
+
 ShaderId shader_load(Gpu *g, const ShaderDesc *desc);
+ShaderId shader_load_blob(Gpu *g, const ShaderBlob *blob);
+
+static inline ShaderId shader_load_entry(Gpu *g, DataSpan code, const char *entry, StageFlags stage) {
+    return shader_load(g, &(ShaderDesc){ .code = code, .entry = entry ? entry : "main", .stage = stage });
+}
 
 static inline ShaderId shader_load_path(Gpu *g, const char *path, StageFlags stage) {
     return shader_load(g, &(ShaderDesc){ .path = path, .entry = "main", .stage = stage });

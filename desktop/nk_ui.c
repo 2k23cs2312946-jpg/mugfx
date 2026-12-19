@@ -6,7 +6,7 @@
 #include "../mu_lib/mu/mu_input.h"
 
 #include "nk_ui.h"
-#include "shaders/nuklear_spv.h"
+#include "shaders_core.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -73,18 +73,8 @@ NkUi *nk_ui_create(Gpu *g, Platform *platform)
 
     ui->sampler = sampler_linear_clamp(g);
 
-    FILE *sh_f = fopen("shaders/nuklear.slang", "rb");
-    if (sh_f)
-    {
-        fclose(sh_f);
-        ui->vs = shader_load(g, &(ShaderDesc){ .path = "shaders/nuklear.slang", .entry = "vs_main", .stage = STAGE_VERTEX });
-        ui->fs = shader_load(g, &(ShaderDesc){ .path = "shaders/nuklear.slang", .entry = "fs_main", .stage = STAGE_FRAGMENT });
-    }
-    else
-    {
-        ui->vs = shader_load(g, &(ShaderDesc){ .code = { NUKLEAR_VS_SPV, (uint32_t)sizeof NUKLEAR_VS_SPV }, .entry = "vs_main", .stage = STAGE_VERTEX });
-        ui->fs = shader_load(g, &(ShaderDesc){ .code = { NUKLEAR_FS_SPV, (uint32_t)sizeof NUKLEAR_FS_SPV }, .entry = "fs_main", .stage = STAGE_FRAGMENT });
-    }
+    ui->vs = shader_load_blob(g, &SH_NUKLEAR_VS_MAIN);
+    ui->fs = shader_load_blob(g, &SH_NUKLEAR_FS_MAIN);
     ui->pipe = pipe_graphics(g, ui->vs, ui->fs);
     ui->state = (DrawState){
         .samples       = SC_1,

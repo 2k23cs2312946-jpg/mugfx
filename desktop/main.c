@@ -53,6 +53,7 @@
 #include "fg.h"
 #include "nk_ui.h"
 #include "video.h"
+#include "shaders_toon.h"
 
 #define STB_IMAGE_WRITE_IMPLEMENTATION
 #include "external/glfw/deps/stb_image_write.h"
@@ -668,22 +669,22 @@ int main(int argc, char **argv)
     MU_ASSERT(object_count <= MAX_OBJECTS);
 
     /* ---- shaders, pipes, samplers ------------------------------------------- */
-    vs_scene     = shader_load(g, &(ShaderDesc){ .path = "shaders/scene.slang", .entry = "vs_scene", .stage = STAGE_VERTEX });
-    fs_scene     = shader_load(g, &(ShaderDesc){ .path = "shaders/scene.slang", .entry = "fs_scene", .stage = STAGE_FRAGMENT });
-    vs_shadow    = shader_load(g, &(ShaderDesc){ .path = "shaders/scene.slang", .entry = "vs_shadow", .stage = STAGE_VERTEX });
-    vs_petal     = shader_load(g, &(ShaderDesc){ .path = "shaders/scene.slang", .entry = "vs_petal", .stage = STAGE_VERTEX });
-    fs_petal     = shader_load(g, &(ShaderDesc){ .path = "shaders/scene.slang", .entry = "fs_petal", .stage = STAGE_FRAGMENT });
-    vs_sky       = shader_load(g, &(ShaderDesc){ .path = "shaders/sky.slang", .entry = "vs_sky", .stage = STAGE_VERTEX });
-    fs_sky       = shader_load(g, &(ShaderDesc){ .path = "shaders/sky.slang", .entry = "fs_sky", .stage = STAGE_FRAGMENT });
-    vs_screen    = shader_load(g, &(ShaderDesc){ .path = "shaders/frame.slang", .entry = "vs_screen", .stage = STAGE_VERTEX });
-    fs_prefilter  = shader_load(g, &(ShaderDesc){ .path = "shaders/frame.slang", .entry = "fs_bloom_prefilter", .stage = STAGE_FRAGMENT });
-    fs_down       = shader_load(g, &(ShaderDesc){ .path = "shaders/frame.slang", .entry = "fs_bloom_down", .stage = STAGE_FRAGMENT });
-    fs_up         = shader_load(g, &(ShaderDesc){ .path = "shaders/frame.slang", .entry = "fs_bloom_up", .stage = STAGE_FRAGMENT });
-    fs_dof_prep   = shader_load(g, &(ShaderDesc){ .path = "shaders/frame.slang", .entry = "fs_dof_prep", .stage = STAGE_FRAGMENT });
-    fs_dof_gather = shader_load(g, &(ShaderDesc){ .path = "shaders/frame.slang", .entry = "fs_dof_gather", .stage = STAGE_FRAGMENT });
-    fs_composite  = shader_load(g, &(ShaderDesc){ .path = "shaders/frame.slang", .entry = "fs_composite", .stage = STAGE_FRAGMENT });
-    cs_paper      = shader_load(g, &(ShaderDesc){ .path = "shaders/compute.slang", .entry = "cs_paper", .stage = STAGE_COMPUTE });
-    cs_petals     = shader_load(g, &(ShaderDesc){ .path = "shaders/compute.slang", .entry = "cs_petals", .stage = STAGE_COMPUTE });
+    vs_scene      = shader_load_blob(g, &SH_SCENE_VS_SCENE);
+    fs_scene      = shader_load_blob(g, &SH_SCENE_FS_SCENE);
+    vs_shadow     = shader_load_blob(g, &SH_SCENE_VS_SHADOW);
+    vs_petal      = shader_load_blob(g, &SH_SCENE_VS_PETAL);
+    fs_petal      = shader_load_blob(g, &SH_SCENE_FS_PETAL);
+    vs_sky        = shader_load_blob(g, &SH_SKY_VS_SKY);
+    fs_sky        = shader_load_blob(g, &SH_SKY_FS_SKY);
+    vs_screen     = shader_load_blob(g, &SH_FRAME_VS_SCREEN);
+    fs_prefilter  = shader_load_blob(g, &SH_FRAME_FS_BLOOM_PREFILTER);
+    fs_down       = shader_load_blob(g, &SH_FRAME_FS_BLOOM_DOWN);
+    fs_up         = shader_load_blob(g, &SH_FRAME_FS_BLOOM_UP);
+    fs_dof_prep   = shader_load_blob(g, &SH_FRAME_FS_DOF_PREP);
+    fs_dof_gather = shader_load_blob(g, &SH_FRAME_FS_DOF_GATHER);
+    fs_composite  = shader_load_blob(g, &SH_FRAME_FS_COMPOSITE);
+    cs_paper      = shader_load_blob(g, &SH_COMPUTE_CS_PAPER);
+    cs_petals     = shader_load_blob(g, &SH_COMPUTE_CS_PETALS);
 
     pipe_scene      = pipe_create(g, &(PipeDesc){ .name = "scene", .vertex = vs_scene, .fragment = fs_scene });
     pipe_shadow     = pipe_create(g, &(PipeDesc){ .name = "shadow", .vertex = vs_shadow }); /* no fragment shader: depth only */

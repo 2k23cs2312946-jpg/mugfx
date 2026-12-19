@@ -57,13 +57,8 @@ syntax:
 	  $(CC) $(CFLAGS) -fsyntax-only -x c -
 	@echo 'syntax OK'
 
-shaders: shaders/ui.vert shaders/ui.frag
-	glslangValidator -V --target-env vulkan1.1 -o /tmp/mui_ui.vert.spv shaders/ui.vert
-	glslangValidator -V --target-env vulkan1.1 -o /tmp/mui_ui.frag.spv shaders/ui.frag
-	python3 -c 'import sys; \
-endian="little"; \
-emit=lambda n,p:"static const uint32_t "+n+"[] = {\n"+"\n".join("    "+", ".join(f"0x{int.from_bytes(d[j:j+4],endian):08x}u" for j in range(i,min(i+32,len(d)),4))+"," for i in range(0,len(d),32))+"\n};" if (d:=open(p,"rb").read()) else ""; \
-open("src/internal/mui_shaders_spv.h","w").write("/* Generated via glslangValidator. */\n#ifndef MUI_SHADERS_SPV_H\n#define MUI_SHADERS_SPV_H\n#include <stdint.h>\n\n"+emit("mui_ui_vert_spv","/tmp/mui_ui.vert.spv")+"\n\n"+emit("mui_ui_frag_spv","/tmp/mui_ui.frag.spv")+"\n\n#endif\n")'
+shaders: shaders/ui.vert shaders/ui.frag ../scripts/embed_shaders.py
+	python3 ../scripts/embed_shaders.py --prefix MUI --guard MUI_SHADERS_SPV_H --target-env vulkan1.1 --base-dir . -o src/internal/mui_shaders_spv.h shaders/ui.vert shaders/ui.frag
 
 $(VK_LIB):
 	$(MAKE) -C $(ROOT)/mobile build/libvk_mobile.a

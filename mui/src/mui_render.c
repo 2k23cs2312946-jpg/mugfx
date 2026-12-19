@@ -89,15 +89,11 @@ static bool ensure_pipes(MuiCtx *ui, Gpu *gpu, Format fmt) {
         if (!HANDLE_VALID(r->white_img)) die_gpu(gpu, "white_img create failed");
     }
     if (!r->vs) {
-        r->vs = shader_load_code(gpu,
-            (DataSpan){ mui_ui_vert_spv, (uint32_t)sizeof mui_ui_vert_spv },
-            STAGE_VERTEX);
+        r->vs = shader_load_blob(gpu, &MUI_UI_VERT);
         if (!r->vs) die_gpu(gpu, "ui.vert load failed");
     }
     if (!r->fs) {
-        r->fs = shader_load_code(gpu,
-            (DataSpan){ mui_ui_frag_spv, (uint32_t)sizeof mui_ui_frag_spv },
-            STAGE_FRAGMENT);
+        r->fs = shader_load_blob(gpu, &MUI_UI_FRAG);
         if (!r->fs) die_gpu(gpu, "ui.frag load failed");
     }
     ensure_vb(ui, gpu, ui->cfg.geometry_budget);

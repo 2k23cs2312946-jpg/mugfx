@@ -9,7 +9,7 @@
 
 #define MU_ESCAPE
 #include "video.h"
-#include "shaders/video_nv12_spv.h"
+#include "shaders_core.h"
 
 #include <errno.h>
 #include <signal.h>
@@ -772,21 +772,7 @@ static bool vk_video_init(Video *v)
         || vkCreateFence(vs->dev, &fci, NULL, &vs->fence) != VK_SUCCESS)
         goto fail;
 
-    /* Load compute shader (file when present in cwd, embedded SPIR-V fallback otherwise) */
-    FILE *sh_f = fopen("shaders/video_nv12.slang", "rb");
-    if (sh_f)
-    {
-        fclose(sh_f);
-        vs->cs = shader_load(v->g, &(ShaderDesc){ .path = "shaders/video_nv12.slang", .entry = "cs_rgba_to_nv12", .stage = STAGE_COMPUTE });
-    }
-    else
-    {
-        vs->cs = shader_load(v->g, &(ShaderDesc){
-            .code  = { VIDEO_NV12_CS_SPV, (uint32_t)sizeof VIDEO_NV12_CS_SPV },
-            .entry = "cs_rgba_to_nv12",
-            .stage = STAGE_COMPUTE,
-        });
-    }
+    vs->cs       = shader_load_blob(v->g, &SH_VIDEO_NV12_CS_RGBA_TO_NV12);
     vs->pipe     = pipe_compute(v->g, vs->cs);
     vs->y_bytes  = (uint64_t)vs->padded_w * vs->padded_h;
     vs->uv_bytes = vs->y_bytes / 2u;
