@@ -1,0 +1,17 @@
+# mugfx | build:make -C desktop | test:make -C desktop check
+@ desktop/main.c:main
+N vk desktop/vk.h/vk.c "Vulkan 1.3 backend + video queue/escape getters" [gpu_create,gpu_has_video_encode_h264,gpu_cmd_raw]
+N fg desktop/fg.h/fg.c "Frame graph" [fg_begin,fg_pass,fg_execute,fg_import_ex]
+N plat desktop/platform.h/platform.c "GLFW window + input + text" [platform_create,platform_poll,platform_text_input]
+N vid desktop/video.h/video.c "Vulkan H264 + FFmpeg pipe + CLI" [video_create,video_capture_frame,video_cli_parse]
+N nk desktop/nk_ui.h/nk_ui.c "Nuklear overlay + video panel" [nk_ui_create,nk_ui_begin,nk_ui_render,nk_video_ui_window]
+N nkc desktop/nk_cfg.h/nk_impl.c "Nuklear single-TU implementation"
+N shnk desktop/shaders/nuklear.slang "Nuklear UI pulled-geometry shader" [vs_main,fs_main]
+N shnv desktop/shaders/video_nv12.slang "RGBA/BGRA->NV12 compute shader" [cs_rgba_to_nv12]
+N toon desktop/main.c "Toon demo (CLI + Nuklear video)" [main]
+N show desktop/examples/showcase_app.h "Shared runner for 15 examples" [showcase_run]
+E toon->fg,plat,vid,nk
+E show->fg,plat,vid,nk
+E nk->fg,plat,vid,shnk
+E vid->vk,shnv
+E fg->vk

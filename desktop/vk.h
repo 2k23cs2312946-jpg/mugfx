@@ -1325,8 +1325,18 @@ Image    upload_texture(Gpu *g, const char *ktx_path, const char *png_path,
 
 #ifdef MU_ESCAPE
 
-VkDevice gpu_raw_device(Gpu *g);
-VkCommandBuffer pass_raw_cmd(Pass *p);
+VkDevice         gpu_raw_device(Gpu *g);
+VkPhysicalDevice gpu_raw_physical_device(const Gpu *g);
+VkQueue          gpu_raw_queue(const Gpu *g);
+uint32_t         gpu_raw_queue_family(const Gpu *g);
+VkImage          gpu_raw_image(const Gpu *g, Image img);
+VkBuffer         gpu_raw_buffer(const Gpu *g, Buffer b);
+VkCommandBuffer  gpu_cmd_raw(GpuCmd *cmd);
+VkCommandBuffer  pass_raw_cmd(Pass *p);
+
+bool             gpu_has_video_encode_h264(const Gpu *g);
+uint32_t         gpu_video_encode_queue_family(const Gpu *g);
+VkQueue          gpu_video_encode_queue(const Gpu *g);
 
 #endif
 

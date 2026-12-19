@@ -65,13 +65,13 @@ all: build/toon
 
 examples: $(EXAMPLE_BINS)
 
-build/examples/%: examples/%.c examples/showcase_app.h build/platform.o build/fg.o build/vk.o build/mu.o $(GLFW_OBJ) | build/examples
-	$(CC) $(CFLAGS) $(WARN) $(INCLUDE) $< build/platform.o build/fg.o build/vk.o build/mu.o $(GLFW_OBJ) -o $@ $(LIBS)
+build/examples/%: examples/%.c examples/showcase_app.h build/platform.o build/fg.o build/vk.o build/video.o build/nk_ui.o build/nk_impl.o build/mu.o $(GLFW_OBJ) | build/examples
+	$(CC) $(CFLAGS) $(WARN) $(INCLUDE) $< build/platform.o build/fg.o build/vk.o build/video.o build/nk_ui.o build/nk_impl.o build/mu.o $(GLFW_OBJ) -o $@ $(LIBS)
 
 build/examples:
 	mkdir -p $@
 
-build/toon: build/main.o build/platform.o build/fg.o build/vk.o build/mu.o $(GLFW_OBJ)
+build/toon: build/main.o build/platform.o build/fg.o build/vk.o build/video.o build/nk_ui.o build/nk_impl.o build/mu.o $(GLFW_OBJ)
 	$(CC) $^ -o $@ $(LIBS)
 
 build/smoke: build/smoke.o build/fg.o build/vk.o build/mu.o
@@ -91,6 +91,15 @@ build/vk.o: vk.c Makefile | build
 
 build/fg.o: fg.c fg.h vk.h Makefile | build
 	$(CC) $(CFLAGS) $(WARN) $(INCLUDE) $(DEPEND) -c $< -o $@
+
+build/video.o: video.c video.h vk.h shaders/video_nv12_spv.h Makefile | build
+	$(CC) $(CFLAGS) $(WARN) $(INCLUDE) $(DEPEND) -c $< -o $@
+
+build/nk_ui.o: nk_ui.c nk_ui.h nk_cfg.h fg.h vk.h platform.h video.h shaders/nuklear_spv.h Makefile | build
+	$(CC) $(CFLAGS) $(WARN) $(INCLUDE) $(DEPEND) -c $< -o $@
+
+build/nk_impl.o: nk_impl.c nk_cfg.h external/nuklear/nuklear.h Makefile | build
+	$(CC) $(CFLAGS) -std=c11 -w $(DEPEND) -c $< -o $@
 
 build/fg_test.o: tests/fg_test.c Makefile | build
 	$(CC) $(CFLAGS) $(WARN) $(INCLUDE) $(DEPEND) -c $< -o $@

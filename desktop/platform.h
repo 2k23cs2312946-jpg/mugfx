@@ -58,6 +58,10 @@ bool platform_poll(Platform *p);
 // It changes only inside platform_poll().
 MuInputState *platform_input(Platform *p);
 
+// Unicode codepoints typed since the previous platform_poll(). Returns how
+// many were copied (up to max_count).
+uint32_t platform_text_input(Platform *p, uint32_t *codepoints, uint32_t max_count);
+
 // The window's size in pixels: the size of a frame drawn to it. It follows the
 // user's resizing and the display's scale, and it is what gpu_resize() takes.
 // It changes only inside platform_poll().
