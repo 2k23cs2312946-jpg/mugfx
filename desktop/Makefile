@@ -73,11 +73,17 @@ LAB_DEMOS := soap_bubble kintsugi_ceramic frozen_glass reaction_diffusion partic
 LAB_BINS  := $(LAB_DEMOS:%=build/examples/%)
 LAB_SH_HS := $(LAB_DEMOS:%=build/gen/shaders_%.h)
 
+SHOWCASES      := ukiyoe_shrine impasto_conservatory bioluminescent_reef kinetic_gallery retro_lighthouse ghibli_windmill
+SHOWCASE_BINS  := $(SHOWCASES:%=build/examples/%)
+SHOWCASE_SH_HS := $(SHOWCASES:%=build/gen/shaders_%.h)
+
 all: build/toon
 
 examples: $(EXAMPLE_BINS)
 
 labs: $(LAB_BINS)
+
+showcases: $(SHOWCASE_BINS)
 
 nilo_toon: build/examples/nilo_toon_showcase
 
@@ -91,6 +97,9 @@ build/examples/%: examples/%.c examples/showcase_app.h $(EXAMPLES_SH_H) build/pl
 	$(CC) $(CFLAGS) $(WARN) $(INCLUDE) $< build/platform.o build/fg.o build/vk.o build/video.o build/nk_ui.o build/nk_impl.o build/mu.o $(GLFW_OBJ) -o $@ $(LIBS)
 
 $(LAB_BINS): build/examples/%: examples/%.c examples/lab_app.h $(LAB_POST_SH_H) build/gen/shaders_%.h build/platform.o build/fg.o build/vk.o build/video.o build/nk_ui.o build/nk_impl.o build/mu.o $(GLFW_OBJ) | build/examples
+	$(CC) $(CFLAGS) $(WARN) $(INCLUDE) $< build/platform.o build/fg.o build/vk.o build/video.o build/nk_ui.o build/nk_impl.o build/mu.o $(GLFW_OBJ) -o $@ $(LIBS)
+
+$(SHOWCASE_BINS): build/examples/%: examples/%.c build/gen/shaders_%.h build/platform.o build/fg.o build/vk.o build/video.o build/nk_ui.o build/nk_impl.o build/mu.o $(GLFW_OBJ) | build/examples
 	$(CC) $(CFLAGS) $(WARN) $(INCLUDE) $< build/platform.o build/fg.o build/vk.o build/video.o build/nk_ui.o build/nk_impl.o build/mu.o $(GLFW_OBJ) -o $@ $(LIBS)
 
 build/examples:
@@ -150,6 +159,9 @@ $(LAB_POST_SH_H): examples/lab_post.slang examples/lab_common.slang ../scripts/e
 $(LAB_SH_HS): build/gen/shaders_%.h: examples/%.slang examples/lab_common.slang ../scripts/embed_shaders.py | build/gen
 	$(EMBED_SH) -o $@ --prefix SH --base-dir . --depfile $(@:.h=.d) $<
 
+$(SHOWCASE_SH_HS): build/gen/shaders_%.h: examples/%.slang ../scripts/embed_shaders.py | build/gen
+	$(EMBED_SH) -o $@ --prefix SH --base-dir . --depfile $(@:.h=.d) $<
+
 $(SMOKE_SH_H): tests/smoke.slang ../scripts/embed_shaders.py | build/gen
 	$(EMBED_SH) -o $@ --prefix SH --base-dir . --depfile $(@:.h=.d) tests/smoke.slang
 
@@ -203,6 +215,6 @@ clean:
 
 FORCE:
 
-.PHONY: all examples labs nilo_toon run shot check clean
+.PHONY: all examples labs showcases nilo_toon run shot check clean
 
 -include $(wildcard build/*.d build/glfw/*.d build/gen/*.d)

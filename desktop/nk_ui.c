@@ -48,6 +48,7 @@ struct NkUi {
     DrawState              state;
 
     bool                   converted;
+    bool                   tap_release[3];
     uint64_t               verts_bda;
     uint64_t               indices_bda;
 };
@@ -108,9 +109,16 @@ struct nk_context *nk_ui_begin(NkUi *ui, float dt)
 
     nk_input_begin(&ui->ctx);
     nk_input_motion(&ui->ctx, (int)in->mouse_x, (int)in->mouse_y);
-    nk_input_button(&ui->ctx, NK_BUTTON_LEFT, (int)in->mouse_x, (int)in->mouse_y, mu_input_mouse_down(in, MU_MOUSE_LEFT));
-    nk_input_button(&ui->ctx, NK_BUTTON_RIGHT, (int)in->mouse_x, (int)in->mouse_y, mu_input_mouse_down(in, MU_MOUSE_RIGHT));
-    nk_input_button(&ui->ctx, NK_BUTTON_MIDDLE, (int)in->mouse_x, (int)in->mouse_y, mu_input_mouse_down(in, MU_MOUSE_MIDDLE));
+    static const MuMouseButton mbtns[3] = { MU_MOUSE_LEFT, MU_MOUSE_RIGHT, MU_MOUSE_MIDDLE };
+    static const enum nk_buttons nbtns[3] = { NK_BUTTON_LEFT, NK_BUTTON_RIGHT, NK_BUTTON_MIDDLE };
+    for (int i = 0; i < 3; ++i)
+    {
+        bool down = mu_input_mouse_down(in, mbtns[i]);
+        bool pressed = mu_input_mouse_pressed(in, mbtns[i]);
+        bool state = (down || pressed) && !ui->tap_release[i];
+        ui->tap_release[i] = (pressed && !down && !ui->tap_release[i]);
+        nk_input_button(&ui->ctx, nbtns[i], (int)in->mouse_x, (int)in->mouse_y, state);
+    }
     nk_input_scroll(&ui->ctx, nk_vec2(in->wheel_x, in->wheel_y));
 
     uint32_t cps[32];
@@ -264,8 +272,8 @@ void nk_video_ui_init(NkVideoUi *vui, const char *default_path)
     vui->bitrate_kbps = 8000;
     vui->record_ui    = true;
     vui->fixed_dt     = true;
-    vui->visible      = true;
-    snprintf(vui->status, sizeof vui->status, "Ready (F9: Rec/Stop, F1: UI)");
+    vui->visible      = false;
+    snprintf(vui->status, sizeof vui->status, "Ready (F9: Rec/Stop, Tab: UI)");
 }
 
 void nk_video_ui_init_from_cli(NkVideoUi *vui, const char *default_path, const VideoCli *cli)
@@ -406,7 +414,9 @@ void nk_video_ui_window(NkUi *ui, Gpu *g, NkVideoUi *vui)
 {
     if (!vui->visible)
         return;
-    if (nk_begin(&ui->ctx, "Video Recorder", nk_rect(16, 16, 360, 295),
+    GpuInfo info = gpu_info(g);
+    float wx = (info.width > 392u) ? (float)(info.width - 376u) : 16.0f;
+    if (nk_begin(&ui->ctx, "Video Recorder", nk_rect(wx, 16.0f, 360.0f, 295.0f),
                  NK_WINDOW_BORDER | NK_WINDOW_MOVABLE | NK_WINDOW_MINIMIZABLE | NK_WINDOW_TITLE))
     {
         nk_video_ui_widgets(ui, g, vui);

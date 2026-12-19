@@ -104,6 +104,7 @@ struct ToonPipeline {
     Image bloom;
 
     DrawState st_shadow;
+    DrawState st_shadow_2sided;
     DrawState st_opaque;
     DrawState st_2sided;
     DrawState st_outline;
@@ -119,24 +120,24 @@ ToonSettings toon_settings_default(void)
         .shadow_res           = 2048u,
         .outline_mode         = TOON_OUTLINE_HYBRID,
         .outline_global_scale = 1.0f,
-        .screen_edge_opacity  = 0.72f,
-        .screen_edge_radius   = 1.15f,
-        .screen_depth_thresh  = 0.08f,
-        .screen_normal_thresh = 0.34f,
-        .screen_id_thresh     = 0.14f,
+        .screen_edge_opacity  = 0.55f,
+        .screen_edge_radius   = 1.0f,
+        .screen_depth_thresh  = 0.12f,
+        .screen_normal_thresh = 0.44f,
+        .screen_id_thresh     = 0.22f,
         .screen_ink_color     = { 0.08f, 0.06f, 0.10f },
         .global_z_offset      = 0.0f,
         .gi_scale             = 1.0f,
-        .light_band_mix       = 0.85f,
-        .exposure             = 0.88f,
-        .bloom_strength       = 0.14f,
-        .bloom_threshold      = 1.15f,
-        .bloom_knee           = 0.40f,
-        .saturation           = 1.12f,
-        .vignette_radius      = 0.88f,
+        .light_band_mix       = 0.72f,
+        .exposure             = 0.86f,
+        .bloom_strength       = 0.08f,
+        .bloom_threshold      = 1.25f,
+        .bloom_knee           = 0.35f,
+        .saturation           = 1.10f,
+        .vignette_radius      = 0.90f,
         .halftone_strength    = 0.0f,
-        .paper_grain          = 0.015f,
-        .split_tone_strength  = 0.14f,
+        .paper_grain          = 0.0f,
+        .split_tone_strength  = 0.10f,
         .split_shadow         = { 0.44f, 0.46f, 0.64f },
         .split_highlight      = { 0.58f, 0.52f, 0.44f },
         .fog_color            = { 0.28f, 0.36f, 0.54f },
@@ -192,61 +193,61 @@ ToonMaterial toon_material_preset(ToonPreset preset)
         m.outline_color[0] = 0.14f; m.outline_color[1] = 0.04f; m.outline_color[2] = 0.04f;
         break;
     case TOON_PRESET_ANIME_FACE:
-        m.base_color[0] = 0.90f; m.base_color[1] = 0.58f; m.base_color[2] = 0.46f;
-        m.shadow_tint[0] = 0.62f; m.shadow_tint[1] = 0.30f; m.shadow_tint[2] = 0.32f;
-        m.sss_strength = 0.30f; m.cel_midpoint = 0.02f; m.cel_softness = 0.04f;
-        m.receive_shadow = 0.30f; m.spec_strength = 0.0f; m.rim_strength = 0.35f;
+        m.base_color[0] = 0.88f; m.base_color[1] = 0.58f; m.base_color[2] = 0.46f;
+        m.shadow_tint[0] = 0.60f; m.shadow_tint[1] = 0.32f; m.shadow_tint[2] = 0.34f;
+        m.sss_strength = 0.22f; m.cel_midpoint = 0.02f; m.cel_softness = 0.04f;
+        m.receive_shadow = 0.25f; m.spec_strength = 0.0f; m.rim_strength = 0.22f;
         m.outline_width = 0.0038f; m.z_offset = 0.004f;
         m.outline_color[0] = 0.15f; m.outline_color[1] = 0.05f; m.outline_color[2] = 0.05f;
         m.flags = TOON_MAT_IS_FACE;
         break;
     case TOON_PRESET_ANIME_HAIR:
-        m.base_color[0] = 0.055f; m.base_color[1] = 0.095f; m.base_color[2] = 0.34f;
-        m.shadow_tint[0] = 0.36f; m.shadow_tint[1] = 0.28f; m.shadow_tint[2] = 0.58f;
-        m.midtone_tint[0] = 0.68f; m.midtone_tint[1] = 0.65f; m.midtone_tint[2] = 0.88f;
-        m.midtone_width = 0.14f;
-        m.spec_color[0] = 0.72f; m.spec_color[1] = 0.84f; m.spec_color[2] = 1.25f;
-        m.spec_strength = 1.15f; m.spec_threshold = 0.54f; m.spec_softness = 0.055f; m.spec_shift = 0.20f;
-        m.rim_strength = 0.78f; m.outline_width = 0.0048f;
+        m.base_color[0] = 0.055f; m.base_color[1] = 0.105f; m.base_color[2] = 0.38f;
+        m.shadow_tint[0] = 0.30f; m.shadow_tint[1] = 0.24f; m.shadow_tint[2] = 0.54f;
+        m.midtone_tint[0] = 0.66f; m.midtone_tint[1] = 0.64f; m.midtone_tint[2] = 0.88f;
+        m.midtone_width = 0.12f;
+        m.spec_color[0] = 0.68f; m.spec_color[1] = 0.82f; m.spec_color[2] = 1.25f;
+        m.spec_strength = 0.50f; m.spec_threshold = 0.86f; m.spec_softness = 0.030f; m.spec_shift = 0.24f;
+        m.rim_strength = 0.42f; m.outline_width = 0.0046f;
         m.outline_color[0] = 0.02f; m.outline_color[1] = 0.03f; m.outline_color[2] = 0.09f;
         m.flags = TOON_MAT_HAIR_SPEC;
         break;
     case TOON_PRESET_CEL_CLOTH:
-        m.base_color[0] = 0.62f; m.base_color[1] = 0.075f; m.base_color[2] = 0.095f;
-        m.shadow_tint[0] = 0.34f; m.shadow_tint[1] = 0.18f; m.shadow_tint[2] = 0.36f;
+        m.base_color[0] = 0.58f; m.base_color[1] = 0.07f; m.base_color[2] = 0.09f;
+        m.shadow_tint[0] = 0.32f; m.shadow_tint[1] = 0.18f; m.shadow_tint[2] = 0.36f;
         m.midtone_tint[0] = 0.68f; m.midtone_tint[1] = 0.50f; m.midtone_tint[2] = 0.60f;
-        m.midtone_width = 0.14f;
-        m.spec_strength = 0.05f; m.sss_strength = 0.20f; m.rim_strength = 0.45f;
-        m.hatch_strength = 0.28f; m.flags = TOON_MAT_SHADOW_HATCH;
+        m.midtone_width = 0.12f;
+        m.spec_strength = 0.04f; m.sss_strength = 0.16f; m.rim_strength = 0.32f;
+        m.hatch_strength = 0.14f; m.flags = TOON_MAT_SHADOW_HATCH;
         break;
     case TOON_PRESET_METALLIC_ARMOR:
-        m.base_color[0] = 0.56f; m.base_color[1] = 0.38f; m.base_color[2] = 0.12f;
+        m.base_color[0] = 0.52f; m.base_color[1] = 0.31f; m.base_color[2] = 0.07f;
         m.shadow_tint[0] = 0.24f; m.shadow_tint[1] = 0.15f; m.shadow_tint[2] = 0.26f;
-        m.spec_color[0] = 1.35f; m.spec_color[1] = 1.12f; m.spec_color[2] = 0.65f;
-        m.spec_strength = 1.25f; m.spec_threshold = 0.72f; m.spec_softness = 0.02f;
-        m.rim_strength = 0.85f; m.rim_threshold = 0.58f; m.matcap_mix = 0.85f;
-        m.cel_softness = 0.02f; m.outline_width = 0.0052f;
+        m.spec_color[0] = 1.25f; m.spec_color[1] = 1.02f; m.spec_color[2] = 0.58f;
+        m.spec_strength = 0.85f; m.spec_threshold = 0.78f; m.spec_softness = 0.03f;
+        m.rim_strength = 0.45f; m.rim_threshold = 0.64f; m.matcap_mix = 0.36f;
+        m.cel_softness = 0.025f; m.outline_width = 0.0048f;
         m.flags = TOON_MAT_METAL | TOON_MAT_MATCAP;
         break;
     case TOON_PRESET_CHIBI_PLASTIC:
-        m.base_color[0] = 0.08f; m.base_color[1] = 0.46f; m.base_color[2] = 0.66f;
-        m.shadow_tint[0] = 0.28f; m.shadow_tint[1] = 0.32f; m.shadow_tint[2] = 0.62f;
-        m.spec_strength = 1.05f; m.spec_threshold = 0.78f; m.spec_softness = 0.025f;
-        m.rim_strength = 0.75f; m.rim_threshold = 0.62f; m.outline_width = 0.0055f;
+        m.base_color[0] = 0.07f; m.base_color[1] = 0.42f; m.base_color[2] = 0.64f;
+        m.shadow_tint[0] = 0.26f; m.shadow_tint[1] = 0.30f; m.shadow_tint[2] = 0.58f;
+        m.spec_strength = 0.88f; m.spec_threshold = 0.78f; m.spec_softness = 0.025f;
+        m.rim_strength = 0.44f; m.rim_threshold = 0.66f; m.outline_width = 0.0050f;
         break;
     case TOON_PRESET_FOLIAGE:
-        m.base_color[0] = 0.095f; m.base_color[1] = 0.40f; m.base_color[2] = 0.11f;
-        m.shadow_tint[0] = 0.20f; m.shadow_tint[1] = 0.36f; m.shadow_tint[2] = 0.38f;
-        m.sss_color[0] = 0.65f; m.sss_color[1] = 0.92f; m.sss_color[2] = 0.16f;
-        m.sss_strength = 0.62f; m.cel_midpoint = -0.06f; m.cel_softness = 0.08f;
-        m.spec_strength = 0.0f; m.rim_strength = 0.38f; m.outline_width = 0.0042f;
+        m.base_color[0] = 0.085f; m.base_color[1] = 0.36f; m.base_color[2] = 0.10f;
+        m.shadow_tint[0] = 0.18f; m.shadow_tint[1] = 0.34f; m.shadow_tint[2] = 0.36f;
+        m.sss_color[0] = 0.58f; m.sss_color[1] = 0.86f; m.sss_color[2] = 0.16f;
+        m.sss_strength = 0.42f; m.cel_midpoint = -0.04f; m.cel_softness = 0.06f;
+        m.spec_strength = 0.0f; m.rim_strength = 0.26f; m.outline_width = 0.0040f;
         m.flags = TOON_MAT_FOLIAGE_SSS;
         break;
     case TOON_PRESET_INK_COMIC:
-        m.base_color[0] = 0.78f; m.base_color[1] = 0.64f; m.base_color[2] = 0.42f;
+        m.base_color[0] = 0.74f; m.base_color[1] = 0.58f; m.base_color[2] = 0.38f;
         m.shadow_tint[0] = 0.24f; m.shadow_tint[1] = 0.26f; m.shadow_tint[2] = 0.38f;
-        m.cel_softness = 0.014f; m.spec_strength = 0.65f; m.spec_softness = 0.012f;
-        m.hatch_strength = 0.78f; m.outline_width = 0.0072f; m.outline_albedo_mix = 0.12f;
+        m.cel_softness = 0.02f; m.spec_strength = 0.55f; m.spec_softness = 0.02f;
+        m.hatch_strength = 0.48f; m.outline_width = 0.0060f; m.outline_albedo_mix = 0.14f;
         m.flags = TOON_MAT_HALFTONE;
         break;
     default:
@@ -413,7 +414,9 @@ ToonPipeline *toon_pipeline_create(Gpu *g, const ToonSettings *settings)
 
     tp->st_shadow = draw_state_depth(SC_1);
     tp->st_shadow.depth_compare = CMP_LESS;
-    tp->st_shadow.cull = CULL_FRONT;
+    tp->st_shadow.cull = CULL_BACK;
+    tp->st_shadow_2sided = tp->st_shadow;
+    tp->st_shadow_2sided.cull = CULL_NONE;
 
     tp->st_opaque  = draw_state_opaque((uint8_t)tp->msaa, CULL_BACK);
     tp->st_2sided  = draw_state_opaque((uint8_t)tp->msaa, CULL_NONE);
@@ -535,10 +538,10 @@ void toon_pipeline_render(ToonPipeline *tp, Fg *fg, const ToonSettings *settings
     FG_PASS(fg, p, .name = "toon shadow", .pipe = tp->p_shadow,
             .depth = depth_clear(fg_sh, 1.0f),
             .buffers = { ssbo_use(fg_geom, FG_READ_STORAGE, STAGE_VERTEX) }) {
-        set_state(p, tp->st_shadow);
         for (uint32_t i = 0; i < nobj; ++i)
         {
             if (!frame->objects[i].cast_shadow) continue;
+            set_state(p, frame->objects[i].two_sided ? tp->st_shadow_2sided : tp->st_shadow);
             dp.inst_addr     = i_addr + (uint64_t)i * sizeof(ToonInstanceGpu);
             dp.vertex_offset = (uint32_t)frame->objects[i].mesh.verts.offset;
             dp.index_offset  = (uint32_t)frame->objects[i].mesh.indices.offset;
@@ -551,9 +554,9 @@ void toon_pipeline_render(ToonPipeline *tp, Fg *fg, const ToonSettings *settings
 
     /* 2. Forward Toon Lit + 3. Inverted-Hull Outline + 4. Sky dome */
     FG_PASS(fg, p, .name = "toon scene", .pipe = tp->p_toon,
-            .colors = { rt_msaa_dc(fg_msc, tp->msaa > 1u ? fg_col : FG_IMAGE_NIL),
-                        rt_msaa_dc(fg_msa, tp->msaa > 1u ? fg_aux : FG_IMAGE_NIL),
-                        rt_msaa_dc(fg_msi, tp->msaa > 1u ? fg_id  : FG_IMAGE_NIL) },
+            .colors = { rt_msaa(fg_msc, tp->msaa > 1u ? fg_col : FG_IMAGE_NIL, 0.0f, 0.0f, 0.0f, 1.0f),
+                        rt_msaa(fg_msa, tp->msaa > 1u ? fg_aux : FG_IMAGE_NIL, 0.0f, 0.0f, 0.0f, 0.0f),
+                        rt_msaa(fg_msi, tp->msaa > 1u ? fg_id  : FG_IMAGE_NIL, 0.0f, 0.0f, 0.0f, 0.0f) },
             .depth  = depth_clear(fg_dep, 0.0f),
             .images = { tex(fg_sh) },
             .buffers = { ssbo_use(fg_geom, FG_READ_STORAGE, STAGE_VERTEX) }) {
@@ -627,7 +630,8 @@ void toon_pipeline_render(ToonPipeline *tp, Fg *fg, const ToonSettings *settings
     mu_vec4_make(pp.art, settings->halftone_strength, settings->paper_grain,
                          settings->split_tone_strength, settings->bloom_threshold);
     mu_vec4_make(pp.split_sh, settings->split_shadow[0], settings->split_shadow[1], settings->split_shadow[2], settings->bloom_knee);
-    mu_vec4_make(pp.split_hi, settings->split_highlight[0], settings->split_highlight[1], settings->split_highlight[2], 0.0f);
+    mu_vec4_make(pp.split_hi, settings->split_highlight[0], settings->split_highlight[1], settings->split_highlight[2],
+                              do_hull ? 1.0f : 0.0f);
     pp.color_map = image_sampled_id(g, tp->col);
     pp.aux_map   = image_sampled_id(g, tp->aux);
     pp.id_map    = image_sampled_id(g, tp->id);

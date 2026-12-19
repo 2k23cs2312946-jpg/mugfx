@@ -799,11 +799,11 @@ int main(int argc, char **argv)
     {
         /* -- input: platform_poll() put what happened since the last frame into `input` -- */
         /* a file render advances at fixed 1/fps per frame, so it is repeatable */
-        bool ui_mouse = !headless && nk_ui_wants_mouse(ui);
-        bool ui_kbd   = !headless && nk_ui_wants_keyboard(ui);
+        bool ui_mouse = !headless && vui.visible && nk_ui_wants_mouse(ui);
+        bool ui_kbd   = !headless && vui.visible && nk_ui_wants_keyboard(ui);
         if (!headless)
         {
-            if (mu_input_key_pressed(input, MU_KEY_F1))
+            if (mu_input_key_pressed(input, MU_KEY_F1) || (!ui_kbd && mu_input_key_pressed(input, MU_KEY_TAB)))
                 vui.visible = !vui.visible;
             if (mu_input_key_pressed(input, MU_KEY_F9))
                 nk_video_ui_toggle(&vui, g);

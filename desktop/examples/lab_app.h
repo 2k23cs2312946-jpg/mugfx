@@ -187,12 +187,12 @@ static inline int lab_run(int argc, char **argv, const LabConfig *cfg)
 
     for (int frame = 0; frame < frame_limit && platform_poll(win); ++frame)
     {
-        bool ui_mouse = !headless && nk_ui_wants_mouse(ui);
-        bool ui_kbd   = !headless && nk_ui_wants_keyboard(ui);
+        bool ui_mouse = !headless && vui.visible && nk_ui_wants_mouse(ui);
+        bool ui_kbd   = !headless && vui.visible && nk_ui_wants_keyboard(ui);
         if (!headless)
         {
             if (mu_input_key_pressed(input, MU_KEY_ESCAPE)) break;
-            if (mu_input_key_pressed(input, MU_KEY_F1)) vui.visible = !vui.visible;
+            if (mu_input_key_pressed(input, MU_KEY_F1) || (!ui_kbd && mu_input_key_pressed(input, MU_KEY_TAB))) vui.visible = !vui.visible;
             if (mu_input_key_pressed(input, MU_KEY_F9)) nk_video_ui_toggle(&vui, g);
             if (!ui_kbd && mu_input_key_pressed(input, MU_KEY_SPACE)) paused = !paused;
             if (!ui_mouse && mu_input_mouse_down(input, MU_MOUSE_LEFT))

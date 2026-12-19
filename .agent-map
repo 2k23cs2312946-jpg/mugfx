@@ -10,9 +10,11 @@ N nk desktop/nk_ui.h/nk_ui.c "Nuklear overlay + video panel" [nk_ui_create,nk_ui
 N nkc desktop/nk_cfg.h/nk_impl.c "Nuklear single-TU implementation"
 N toon desktop/main.c "Toon demo (CLI + Nuklear video)" [main]
 N show desktop/examples/showcase_app.h "Shared runner for 15 examples" [showcase_run]
+N sc6 desktop/examples/{ukiyoe_shrine,impasto_conservatory,bioluminescent_reef,kinetic_gallery,retro_lighthouse,ghibli_windmill}.{c,slang} "6 standalone showcases (make -C desktop showcases)" [main]
 N mui mui/src/mui_render.c "UI toolkit renderer (embedded shaders)" [ensure_pipes]
 E toon->fg,plat,vid,nk
 E show->fg,plat,vid,nk
+E sc6->fg,plat,vid,nk
 E nk->fg,plat,vid
 E vid->vk
 E fg->vk

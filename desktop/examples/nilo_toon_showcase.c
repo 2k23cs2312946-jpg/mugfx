@@ -5,6 +5,7 @@
  *   Left-drag / Wheel : orbit & zoom camera
  *   Space             : pause/resume light & prop animation
  *   F1                : toggle full Nuklear toon inspector
+ *   Tab               : toggle Video Recorder GUI
  *   F9                : toggle video recording
  *   1..6              : switch style preset (Nilo, Pastel, Comic, Golden, Cyber, Hull)
  *   CLI: --shot <png> --mode <nilo|pastel|comic|golden|cyber|hull> --frames <n> */
@@ -55,13 +56,13 @@ static void apply_mode(DemoMode mode, ToonSettings *st, DemoEnv *env)
     *st = toon_settings_default();
     *env = (DemoEnv){
         .sun_dir   = { 0.58f, 0.56f, 0.62f },
-        .sun_color = { 1.15f, 1.08f, 0.96f },
-        .sky_gi    = { 0.22f, 0.30f, 0.48f },
-        .ground_gi = { 0.12f, 0.10f, 0.16f },
+        .sun_color = { 1.08f, 1.02f, 0.92f },
+        .sky_gi    = { 0.16f, 0.24f, 0.42f },
+        .ground_gi = { 0.09f, 0.08f, 0.13f },
         .sky_top   = { 0.04f, 0.14f, 0.44f },
         .sky_mid   = { 0.16f, 0.34f, 0.62f },
         .sky_hor   = { 0.52f, 0.50f, 0.56f },
-        .add_boost = 1.0f,
+        .add_boost = 0.42f,
     };
 
     switch (mode)
@@ -71,7 +72,7 @@ static void apply_mode(DemoMode mode, ToonSettings *st, DemoEnv *env)
         st->outline_global_scale = 0.85f;
         st->screen_edge_opacity = 0.45f;
         st->screen_ink_color[0] = 0.16f; st->screen_ink_color[1] = 0.07f; st->screen_ink_color[2] = 0.10f;
-        st->saturation = 0.92f; st->bloom_strength = 0.20f; st->paper_grain = 0.025f;
+        st->saturation = 0.94f; st->bloom_strength = 0.12f; st->paper_grain = 0.0f;
         st->split_tone_strength = 0.20f;
         st->split_shadow[0] = 0.58f; st->split_shadow[1] = 0.46f; st->split_shadow[2] = 0.64f;
         st->split_highlight[0] = 0.66f; st->split_highlight[1] = 0.54f; st->split_highlight[2] = 0.52f;
@@ -81,14 +82,14 @@ static void apply_mode(DemoMode mode, ToonSettings *st, DemoEnv *env)
         break;
     case MODE_COMIC:
         st->outline_mode = TOON_OUTLINE_HYBRID;
-        st->outline_global_scale = 1.45f;
-        st->screen_edge_opacity = 0.95f;
-        st->screen_edge_radius = 1.35f;
-        st->halftone_strength = 0.36f;
-        st->paper_grain = 0.035f;
+        st->outline_global_scale = 1.35f;
+        st->screen_edge_opacity = 0.85f;
+        st->screen_edge_radius = 1.15f;
+        st->halftone_strength = 0.14f;
+        st->paper_grain = 0.0f;
         st->bloom_strength = 0.04f;
-        st->saturation = 1.24f;
-        st->exposure = 0.94f;
+        st->saturation = 1.20f;
+        st->exposure = 0.92f;
         env->sky_top[0] = 0.03f; env->sky_top[1] = 0.10f; env->sky_top[2] = 0.34f;
         env->sky_mid[0] = 0.14f; env->sky_mid[1] = 0.34f; env->sky_mid[2] = 0.56f;
         env->sky_hor[0] = 0.72f; env->sky_hor[1] = 0.60f; env->sky_hor[2] = 0.34f;
@@ -254,7 +255,11 @@ int main(int argc, char **argv)
     if (vcli.path)
     {
         vui.visible = vcli.include_ui;
-        if (!nk_video_ui_toggle(&vui, g)) return 1;
+        if (!nk_video_ui_toggle(&vui, g))
+        {
+            log_error("video start failed: %s", vui.status);
+            return 1;
+        }
     }
 
     /* Interactive shader tweak knobs */
@@ -269,16 +274,19 @@ int main(int argc, char **argv)
     float dist  =  10.8f;
     float t_sec =  0.0f;
     bool  paused = false;
+    bool  show_inspector = !headless;
+    bool  ui_drawn_prev = false;
     uint8_t *pixels = NULL;
 
     for (int frame = 0; frame < frame_limit && platform_poll(win); ++frame)
     {
-        bool ui_mouse = !headless && nk_ui_wants_mouse(ui);
-        bool ui_kbd   = !headless && nk_ui_wants_keyboard(ui);
+        bool ui_mouse = !headless && ui_drawn_prev && nk_ui_wants_mouse(ui);
+        bool ui_kbd   = !headless && ui_drawn_prev && nk_ui_wants_keyboard(ui);
         if (!headless)
         {
             if (mu_input_key_pressed(input, MU_KEY_ESCAPE)) break;
-            if (mu_input_key_pressed(input, MU_KEY_F1)) vui.visible = !vui.visible;
+            if (mu_input_key_pressed(input, MU_KEY_F1)) show_inspector = !show_inspector;
+            if (!ui_kbd && mu_input_key_pressed(input, MU_KEY_TAB)) vui.visible = !vui.visible;
             if (mu_input_key_pressed(input, MU_KEY_F9)) nk_video_ui_toggle(&vui, g);
             if (!ui_kbd && mu_input_key_pressed(input, MU_KEY_SPACE)) paused = !paused;
             for (int m = 0; m < MODE_COUNT; ++m)
@@ -301,12 +309,13 @@ int main(int argc, char **argv)
         float step_dt = (headless || (vui.video && vui.fixed_dt)) ? (1.0f / (float)vui.fps) : (1.0f / 60.0f);
         if (!paused) t_sec += step_dt;
 
-        bool draw_ui = vui.visible && (!headless || vcli.include_ui);
+        bool draw_ui = (!headless && (show_inspector || vui.visible)) || (headless && vcli.include_ui);
+        ui_drawn_prev = draw_ui;
         if (draw_ui)
         {
             nk_ui_begin(ui, step_dt);
             struct nk_context *ctx = nk_ui_ctx(ui);
-            if (nk_begin(ctx, "NiloCat Toon Inspector (F1)", nk_rect(14, 14, 290, 470),
+            if (show_inspector && nk_begin(ctx, "NiloCat Toon Inspector (F1)", nk_rect(14, 14, 290, 470),
                          NK_WINDOW_BORDER | NK_WINDOW_MOVABLE | NK_WINDOW_TITLE | NK_WINDOW_SCALABLE))
             {
                 nk_layout_row_dynamic(ctx, 22, 3);
@@ -336,7 +345,7 @@ int main(int argc, char **argv)
                 nk_property_float(ctx, "Bloom", 0.0f, &st.bloom_strength, 1.0f, 0.02f, 0.01f);
                 nk_property_float(ctx, "Exposure", 0.3f, &st.exposure, 2.0f, 0.05f, 0.02f);
             }
-            nk_end(ctx);
+            if (show_inspector) nk_end(ctx);
             nk_video_ui_window(ui, g, &vui);
         }
 
@@ -364,10 +373,12 @@ int main(int argc, char **argv)
 
         /* Prepare materials demonstrating every preset (true linear RGB) */
         ToonMaterial m_floor   = toon_material_preset(TOON_PRESET_CEL_CLOTH);
-        m_floor.base_color[0]  = 0.34f; m_floor.base_color[1] = 0.32f; m_floor.base_color[2] = 0.30f;
-        m_floor.shadow_tint[0] = 0.36f; m_floor.shadow_tint[1] = 0.40f; m_floor.shadow_tint[2] = 0.56f;
-        m_floor.hatch_strength = (mode == MODE_COMIC) ? 0.35f : 0.08f;
+        m_floor.base_color[0]  = 0.26f; m_floor.base_color[1] = 0.27f; m_floor.base_color[2] = 0.30f;
+        m_floor.shadow_tint[0] = 0.36f; m_floor.shadow_tint[1] = 0.42f; m_floor.shadow_tint[2] = 0.62f;
+        m_floor.hatch_strength = (mode == MODE_COMIC) ? 0.18f : 0.0f;
         m_floor.outline_width  = 0.0f;
+        m_floor.outline_screen_weight = 0.0f;
+        m_floor.flags          = 0u;
 
         ToonMaterial m_face    = toon_material_preset(TOON_PRESET_ANIME_FACE);
         ToonMaterial m_skin    = toon_material_preset(TOON_PRESET_ANIME_SKIN);
@@ -381,6 +392,7 @@ int main(int argc, char **argv)
         ToonMaterial m_eye_w = toon_material_preset(TOON_PRESET_ANIME_SKIN);
         m_eye_w.base_color[0] = 0.96f; m_eye_w.base_color[1] = 0.96f; m_eye_w.base_color[2] = 1.0f;
         m_eye_w.flags = TOON_MAT_UNLIT;
+        m_eye_w.outline_screen_weight = 0.0f;
         m_eye_w.z_offset = 0.030f; /* NiloZOffset: never clipped by face mesh */
 
         ToonMaterial m_eye_i = m_eye_w;
@@ -389,9 +401,9 @@ int main(int argc, char **argv)
         m_eye_i.z_offset = 0.046f;
 
         ToonMaterial m_stone = toon_material_preset(TOON_PRESET_CEL_CLOTH);
-        m_stone.base_color[0] = 0.44f; m_stone.base_color[1] = 0.40f; m_stone.base_color[2] = 0.36f;
-        m_stone.shadow_tint[0] = 0.32f; m_stone.shadow_tint[1] = 0.32f; m_stone.shadow_tint[2] = 0.48f;
-        m_stone.hatch_strength = 0.18f;
+        m_stone.base_color[0] = 0.38f; m_stone.base_color[1] = 0.36f; m_stone.base_color[2] = 0.35f;
+        m_stone.shadow_tint[0] = 0.32f; m_stone.shadow_tint[1] = 0.34f; m_stone.shadow_tint[2] = 0.52f;
+        m_stone.hatch_strength = (mode == MODE_COMIC) ? 0.22f : 0.0f;
 
         ToonMaterial m_trunk = m_stone;
         m_trunk.base_color[0] = 0.18f; m_trunk.base_color[1] = 0.085f; m_trunk.base_color[2] = 0.045f;
@@ -413,6 +425,7 @@ int main(int argc, char **argv)
         /* Plaza & plinth (two_sided so ground always receives cast shadows) */
         add_obj(objs, &n, mg[M_FLOOR],  m_floor, 0.0f, 0.0f, 0.0f, 0,0,0, 1,1,1, oid++, false);
         objs[n - 1u].two_sided = true;
+        objs[n - 1u].cast_shadow = false;
         add_obj(objs, &n, mg[M_PLINTH], m_stone, 0.0f, 0.28f, 0.0f, 0,0,0, 1,1,1, oid++, true);
 
         /* Hero Anime Bust seated cleanly on plinth (plinth top = y 0.55) */
@@ -437,7 +450,6 @@ int main(int argc, char **argv)
 
         /* Surrounding showcase props proving smooth outlines, foliage SSS, halftone & chibi specular */
         add_obj(objs, &n, mg[M_ARCH],    m_stone,    0.0f,  0.0f, -2.85f, 0, 0, 0, 1.15f, 1.15f, 1.15f, oid++, true);
-        objs[n - 1u].two_sided = true;
         add_obj(objs, &n, mg[M_CRYSTAL], m_metal,   -2.55f, 0.75f, 0.85f, 0.14f, 0.4f, -0.2f, 1.0f, 1.2f, 1.0f, oid++, true);
         add_obj(objs, &n, mg[M_CRYSTAL], m_chibi,   -2.15f, 0.48f, 1.45f, -0.18f, 1.2f, 0.25f, 0.72f, 0.82f, 0.72f, oid++, true);
         add_obj(objs, &n, mg[M_ORB],     m_chibi,    2.45f, 0.92f + 0.12f * sinf(t_sec * 2.1f), 0.75f, 0,0,0, 1,1,1, oid++, true);
@@ -450,9 +462,9 @@ int main(int argc, char **argv)
 
         /* 3 Orbiting colored point lights demonstrating quantized additional-light shading */
         ToonAddLight lights[3] = {
-            { { 2.6f * cosf(t_sec * 0.9f), 2.1f, 2.6f * sinf(t_sec * 0.9f) + 0.8f }, 6.5f, { 0.25f, 0.85f, 1.0f }, 0.95f * env.add_boost },
-            { { -2.8f, 2.2f + 0.4f * sinf(t_sec * 1.4f), 1.6f }, 6.0f, { 1.0f, 0.48f, 0.28f }, 0.85f * env.add_boost },
-            { { 0.0f, 3.8f, -1.8f }, 7.0f, { 0.95f, 0.38f, 0.88f }, 0.65f * env.add_boost },
+            { { 2.6f * cosf(t_sec * 0.9f), 2.1f, 2.6f * sinf(t_sec * 0.9f) + 0.8f }, 5.2f, { 0.25f, 0.85f, 1.0f }, 0.52f * env.add_boost },
+            { { -2.8f, 2.2f + 0.4f * sinf(t_sec * 1.4f), 1.6f }, 4.8f, { 1.0f, 0.48f, 0.28f }, 0.48f * env.add_boost },
+            { { 0.0f, 3.8f, -1.8f }, 5.5f, { 0.95f, 0.38f, 0.88f }, 0.38f * env.add_boost },
         };
 
         ToonFrameDesc fd = {

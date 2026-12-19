@@ -173,16 +173,31 @@ float toon_shadow_vis(float3 world, float3 normal, ToonFrameGpu fr)
 {
     Texture2D<float4> smap = g_textures[NonUniformResourceIndex(draw_pc.shadow_map)];
     SamplerState      ss   = g_samplers[NonUniformResourceIndex(draw_pc.shadow_sampler)];
-    float3 p = mu_normal_offset(world, normal, fr.sun_dir.xyz, fr.sun_dir.w, 2.2);
+    float3 p = mu_normal_offset(world, normal, fr.sun_dir.xyz, fr.sun_dir.w, 1.5);
     float4 c = mul(fr.light_view_proj, float4(p, 1.0));
     float2 uv = mu_mad(c.xy, MU_NDC_TO_UV, float2(0.5));
-    float  ref = c.z - 0.0018;
-    float  o = fr.depth_cfg.w;
-    float4 lit = mu_shadow_compare4(smap.GatherRed(ss, uv + float2(-o, -o)), ref, 1.0)
-               + mu_shadow_compare4(smap.GatherRed(ss, uv + float2( o, -o)), ref, 1.0)
-               + mu_shadow_compare4(smap.GatherRed(ss, uv + float2(-o,  o)), ref, 1.0)
-               + mu_shadow_compare4(smap.GatherRed(ss, uv + float2( o,  o)), ref, 1.0);
-    return lerp(1.0, (lit.x + lit.y + lit.z + lit.w) * (1.0 / 16.0), mu_shadow_in_bounds(uv, c.z));
+    float  ref = c.z - 0.0012;
+    float  o = fr.depth_cfg.w * 1.35;
+    /* Portable radial-tent 5-Gather PCF (uniform weights per quad -> vendor-independent) */
+    float4 g_c  = mu_shadow_compare4(smap.GatherRed(ss, uv), ref, 1.0) * 2.0;
+    float4 g_00 = mu_shadow_compare4(smap.GatherRed(ss, uv + float2(-o, -o)), ref, 1.0);
+    float4 g_10 = mu_shadow_compare4(smap.GatherRed(ss, uv + float2( o, -o)), ref, 1.0);
+    float4 g_01 = mu_shadow_compare4(smap.GatherRed(ss, uv + float2(-o,  o)), ref, 1.0);
+    float4 g_11 = mu_shadow_compare4(smap.GatherRed(ss, uv + float2( o,  o)), ref, 1.0);
+    float4 lit  = g_c + g_00 + g_10 + g_01 + g_11;
+    return lerp(1.0, (lit.x + lit.y + lit.z + lit.w) * (1.0 / 24.0), mu_shadow_in_bounds(uv, c.z));
+}
+
+/* Smooth anti-aliased diagonal ink hatch (replaces hard step() aliasing). */
+float toon_hatch_aa(float2 pixel, float coverage)
+{
+    float p1 = frac((pixel.x + pixel.y) * 0.065);
+    float p2 = frac((pixel.x - pixel.y) * 0.065);
+    float w = 0.14;
+    float aa = 0.045;
+    float h1 = 1.0 - smoothstep(w - aa, w + aa, abs(p1 - 0.5) * 2.0);
+    float h2 = (1.0 - smoothstep(w - aa, w + aa, abs(p2 - 0.5) * 2.0)) * step(0.45, coverage);
+    return max(h1, h2 * 0.75);
 }
 
 [shader("fragment")]
@@ -254,20 +269,26 @@ ToonTargets fs_toon(ToonVaryings i, bool front : SV_IsFrontFace)
         }
     }
 
-    /* Optional screen-space shadow hatch or AM halftone dot pattern */
+    /* Optional anti-aliased shadow hatch or clean AM halftone dot pattern */
     float pat = 0.0;
     if ((flags & MU_TOON_FLAG_HALFTONE) != 0u)
     {
         float2 sc = mu_sincos(0.52);
-        pat = mu_halftone_dot(i.clip.xy, 0.14, sc.y, sc.x, 0.52, 0.08);
+        pat = mu_halftone_dot(i.clip.xy, 0.095, sc.y, sc.x, 0.36, 0.14);
     }
-    else if ((flags & MU_TOON_FLAG_SHADOW_HATCH) != 0u)
+    else if ((flags & MU_TOON_FLAG_SHADOW_HATCH) != 0u && m.hatch_strength > 0.001)
     {
-        pat = mu_hatch4(i.clip.xy * 0.04, 0.35, 1.0);
+        pat = toon_hatch_aa(i.clip.xy, 0.35);
     }
 
     /* Stylized hair tangent flows vertically around scalp */
     float3 hair_t = mu_safe_normalize(float3(0.0, 1.0, 0.0) - N * N.y);
+    bool is_hair_custom = (flags & MU_TOON_FLAG_HAIR_SPEC) != 0u;
+    bool is_metal_custom = (flags & MU_TOON_FLAG_METAL) != 0u;
+    if (is_hair_custom) m.flags &= ~MU_TOON_FLAG_HAIR_SPEC;
+    if (is_metal_custom) m.flags &= ~MU_TOON_FLAG_METAL;
+    float orig_spec_str = m.spec_strength;
+    if (is_hair_custom || is_metal_custom) m.spec_strength = 0.0;
 
     MuToonLight key;
     key.dir = fr.sun_dir.xyz;
@@ -279,14 +300,47 @@ ToonTargets fs_toon(ToonVaryings i, bool front : SV_IsFrontFace)
                                     fr.ground_gi.rgb * fr.sky_gi.w,
                                     sh_vis, face_sdf, pat, 0.0);
 
+    /* Restore spec strength for additional lights and custom crisp highlights */
+    m.spec_strength = orig_spec_str;
+    float3 key_rad_c = min(key.color, float3(m.light_clamp));
+    float lit_gate_c = mu_nilo_cel_mask(dot(N, key.dir), sh_vis, m.cel_midpoint,
+                                        m.cel_softness, m.receive_shadow, m.occlusion);
+
+    /* Crisp narrow dual-band anime hair angel-ring (avoids broad white blowout) */
+    if (is_hair_custom && orig_spec_str > 0.001)
+    {
+        float3 H  = mu_safe_normalize(key.dir + V);
+        float3 t1 = mu_safe_normalize(hair_t + N * m.spec_shift);
+        float3 t2 = mu_safe_normalize(hair_t + N * (m.spec_shift - 0.14));
+        float  s1 = sqrt(max(1.0 - mu_pow2(dot(t1, H)), 0.0));
+        float  s2 = sqrt(max(1.0 - mu_pow2(dot(t2, H)), 0.0));
+        float  r1 = smoothstep(m.spec_threshold - m.spec_softness,
+                               m.spec_threshold + m.spec_softness, mu_pow8(mu_pow2(s1)));
+        float  r2 = smoothstep(m.spec_threshold - 0.08 - m.spec_softness,
+                               m.spec_threshold - 0.08 + m.spec_softness, mu_pow8(mu_pow4(s2))) * 0.35;
+        float  hg = smoothstep(-0.1, 0.25, dot(N, key.dir)) * (0.3 + 0.7 * lit_gate_c);
+        col += m.spec_color * ((r1 + r2) * hg * orig_spec_str) * key_rad_c;
+    }
+
+    /* Crisp anime metallic cel highlight (avoids chalky cream blowout) */
+    if (is_metal_custom && orig_spec_str > 0.001)
+    {
+        float3 H   = mu_safe_normalize(key.dir + V);
+        float  NoH = mu_saturate(dot(N, H));
+        float  hi  = smoothstep(m.spec_threshold - m.spec_softness,
+                                m.spec_threshold + m.spec_softness, mu_pow8(mu_pow2(NoH)));
+        float  mid = smoothstep(0.45, 0.50, mu_pow8(NoH)) * 0.28;
+        col += m.spec_color * ((hi + mid) * (0.25 + 0.75 * lit_gate_c) * orig_spec_str) * key_rad_c;
+    }
+
     /* Procedural metallic sheen / matcap approximation when FLAG_MATCAP set */
     if ((flags & MU_TOON_FLAG_MATCAP) != 0u)
     {
         float3 n_vs = mu_safe_normalize(mul((float3x3)fr.view, N));
         float2 muv = mu_nilo_matcap_uv(n_vs);
-        float  band_m = smoothstep(0.32, 0.42, 1.0 - abs(muv.y * 2.0 - 1.0 - 0.18))
-                      * (0.45 + 0.55 * smoothstep(0.15, 0.85, muv.x));
-        col += m.spec_color * (band_m * inst.face_fwd.w * 0.42);
+        float  band_m = smoothstep(0.38, 0.48, 1.0 - abs(muv.y * 2.0 - 1.0 - 0.22))
+                      * (0.35 + 0.65 * smoothstep(0.20, 0.85, muv.x));
+        col += m.spec_color * (band_m * inst.face_fwd.w * 0.24);
     }
 
     /* NiloCat additional point lights (quantized cel falloff) */
@@ -391,7 +445,7 @@ SkyVaryings vs_toon_sky(uint vid : SV_VertexID)
 }
 
 [shader("fragment")]
-float4 fs_toon_sky(SkyVaryings i) : SV_Target0
+ToonTargets fs_toon_sky(SkyVaryings i)
 {
     ToonFrameGpu fr = draw_pc.frame[0];
     float2 ndc = float2(i.uv.x * 2.0 - 1.0, 1.0 - i.uv.y * 2.0);
@@ -406,7 +460,11 @@ float4 fs_toon_sky(SkyVaryings i) : SV_Target0
     float sun_d = mu_saturate(dot(rd, fr.sun_dir.xyz));
     col += fr.sun_color.rgb * smoothstep(0.996, 0.9985, sun_d) * 1.65;
     col += fr.sun_color.rgb * mu_pow8(mu_pow4(sun_d)) * 0.25;
-    return float4(col, 1.0);
+    ToonTargets o;
+    o.color = float4(col, 1.0);
+    o.aux   = float4(0.0, 0.0, 0.0, 0.0);
+    o.id    = float4(0.0, 0.0, 0.0, 0.0);
+    return o;
 }
 
 /* -------------------------------------------- 5. bloom & composite */
@@ -469,7 +527,10 @@ float4 fs_toon_composite(PostVaryings i) : SV_Target0
     float3 blm = g_textures[NonUniformResourceIndex(post_pc.bloom_map)].SampleLevel(s, i.uv, 0.0).rgb;
     float3 col = hdr + blm * post_pc.grade.y;
 
-    /* Hybrid Roberts-cross screen-space edge ink */
+    /* Hybrid Roberts-cross screen-space edge ink.
+     * When inverted hull is active (split_hi.w > 0.5), restrict screen edges to
+     * interior creases and geometry-to-geometry seams so MSAA hulls stay clean
+     * with no sky-depth spikes or double-inked silhouettes. */
     if (post_pc.ink.w > 0.001)
     {
         Texture2D<float4> aux_tex = g_textures[NonUniformResourceIndex(post_pc.aux_map)];
@@ -486,24 +547,31 @@ float4 fs_toon_composite(PostVaryings i) : SV_Target0
         float4 i10 = id_tex.SampleLevel(s, i.uv + float2( r.x, -r.y), 0.0);
         float4 ic  = id_tex.SampleLevel(s, i.uv, 0.0);
 
-        float w = max(ic.w, max(max(i00.w, i11.w), max(i01.w, i10.w)));
-        float d_edge = mu_edge_roberts_depth(a00.w, a11.w, a01.w, a10.w, max(ac.w, 0.1), post_pc.edges.y);
-        float n_edge = mu_edge_roberts_normal(a00.xyz, a11.xyz, a01.xyz, a10.xyz, post_pc.edges.z);
-        float id_edge = mu_edge_roberts_id(i00.rgb, i11.rgb, i01.rgb, i10.rgb, post_pc.edges.w);
-        float ink_m = mu_saturate(max(d_edge, max(n_edge * 0.65, id_edge)) * post_pc.ink.w * w);
+        bool hull_on = post_pc.split_hi.w > 0.5;
+        float min_d = min(min(a00.w, a11.w), min(a01.w, a10.w));
+        float min_w = min(ic.w, min(min(i00.w, i11.w), min(i01.w, i10.w)));
+        float max_w = max(ic.w, max(max(i00.w, i11.w), max(i01.w, i10.w)));
+        float all_solid = step(0.05, min_d);
+        float w = select(hull_on, min_w * all_solid, max_w);
+
+        float d_edge  = mu_edge_roberts_depth(a00.w, a11.w, a01.w, a10.w, max(ac.w, 0.1), post_pc.edges.y) * select(hull_on, all_solid, 1.0);
+        float n_edge  = mu_edge_roberts_normal(a00.xyz, a11.xyz, a01.xyz, a10.xyz, post_pc.edges.z);
+        float id_edge = mu_edge_roberts_id(i00.rgb, i11.rgb, i01.rgb, i10.rgb, post_pc.edges.w) * select(hull_on, min_w, 1.0);
+        float ink_m   = mu_saturate(max(d_edge, max(n_edge * 0.72, id_edge * 0.85)) * post_pc.ink.w * w);
         col = lerp(col, post_pc.ink.rgb, ink_m);
     }
 
-    /* Optional subtle halftone print-shadow texture from mu_lib/mu/shaders/halftone.slang */
+    /* Optional subtle halftone print-shadow texture (geometry shadows only; sky stays clean) */
     if (post_pc.art.x > 0.001)
     {
+        float geom = step(0.05, g_textures[NonUniformResourceIndex(post_pc.aux_map)].SampleLevel(s, i.uv, 0.0).w);
         float lum = mu_luma709(col);
         float2 sc = mu_sincos(0.45);
-        float dots = mu_halftone_dot(i.clip.xy, 0.18, sc.y, sc.x, mu_saturate(1.0 - lum * 1.4), 0.08);
-        col *= 1.0 - dots * post_pc.art.x * smoothstep(0.65, 0.15, lum);
+        float dots = mu_halftone_dot(i.clip.xy, 0.11, sc.y, sc.x, mu_saturate(0.85 - lum * 1.45), 0.14);
+        col *= 1.0 - dots * post_pc.art.x * smoothstep(0.42, 0.10, lum) * geom;
     }
 
-    /* Exposure, ACES tone map, saturation, split-tone grade, vignette, sRGB, dither */
+    /* Exposure, ACES tone map, saturation, split-tone grade, vignette, sRGB, subtle IGN dither */
     col *= post_pc.grade.x;
     col = mu_tonemap_aces_fitted(max(col, float3(0.0)));
     col = mu_saturation(col, post_pc.grade.z);
@@ -511,8 +579,5 @@ float4 fs_toon_composite(PostVaryings i) : SV_Target0
         col = mu_split_tone(col, post_pc.split_sh.rgb, post_pc.split_hi.rgb, 0.0, post_pc.art.z);
     col = mu_vignette(col, i.uv, post_pc.grade.w, 0.42);
     col = mu_linear_to_srgb_fast(mu_saturate(col));
-    if (post_pc.art.y > 0.001)
-        col += mu_paper_grain(i.clip.xy, post_pc.art.y);
-    col = mu_dither_ign(mu_saturate(col), i.clip.xy, 0.65 / 255.0);
-    return float4(col, 1.0);
+    return float4(mu_saturate(col), 1.0);
 }

@@ -43,7 +43,7 @@ typedef struct NkVideoUi {
     int      max_seconds;  /* 0 = manual stop */
     bool     record_ui;    /* include Nuklear UI in recorded video (default true) */
     bool     fixed_dt;     /* lock step dt = 1/fps while recording (default true) */
-    bool     visible;      /* panel visible (default true) */
+    bool     visible;      /* panel visible (default false; toggle with Tab) */
     char     status[256];
     uint32_t last_frames;
     double   last_sec;
