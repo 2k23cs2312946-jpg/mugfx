@@ -67,11 +67,30 @@ GLFW_OBJ := $(GLFW_SRC:%=build/glfw/%.o)
 EXAMPLES := stylized_fantasy atmospheric_minimalism illustrative_nature painterly_fantasy geometric_diorama soft_stylized ligne_claire mushroom_diorama soft_water infinite_landscape snow_world squishy_creatures cozy_cabin autumn_lake_house hygge_nook
 EXAMPLE_BINS := $(EXAMPLES:%=build/examples/%)
 
+TOON_PIPE_SH_H := build/gen/shaders_toon_pipeline.h
+LAB_POST_SH_H := build/gen/shaders_lab_post.h
+LAB_DEMOS := soap_bubble kintsugi_ceramic frozen_glass reaction_diffusion particle_flowfield sdf_garden quasicrystal_temple audio_visualizer volumetric_clouds spirograph_laser voxel_diorama
+LAB_BINS  := $(LAB_DEMOS:%=build/examples/%)
+LAB_SH_HS := $(LAB_DEMOS:%=build/gen/shaders_%.h)
+
 all: build/toon
 
 examples: $(EXAMPLE_BINS)
 
+labs: $(LAB_BINS)
+
+nilo_toon: build/examples/nilo_toon_showcase
+
+build/toon_pipeline.o: toon_pipeline.c toon_pipeline.h $(TOON_PIPE_SH_H) Makefile | build
+	$(CC) $(CFLAGS) $(WARN) $(INCLUDE) $(DEPEND) -c $< -o $@
+
+build/examples/nilo_toon_showcase: examples/nilo_toon_showcase.c toon_pipeline.h build/toon_pipeline.o build/platform.o build/fg.o build/vk.o build/video.o build/nk_ui.o build/nk_impl.o build/mu.o $(GLFW_OBJ) | build/examples
+	$(CC) $(CFLAGS) $(WARN) $(INCLUDE) $< build/toon_pipeline.o build/platform.o build/fg.o build/vk.o build/video.o build/nk_ui.o build/nk_impl.o build/mu.o $(GLFW_OBJ) -o $@ $(LIBS)
+
 build/examples/%: examples/%.c examples/showcase_app.h $(EXAMPLES_SH_H) build/platform.o build/fg.o build/vk.o build/video.o build/nk_ui.o build/nk_impl.o build/mu.o $(GLFW_OBJ) | build/examples
+	$(CC) $(CFLAGS) $(WARN) $(INCLUDE) $< build/platform.o build/fg.o build/vk.o build/video.o build/nk_ui.o build/nk_impl.o build/mu.o $(GLFW_OBJ) -o $@ $(LIBS)
+
+$(LAB_BINS): build/examples/%: examples/%.c examples/lab_app.h $(LAB_POST_SH_H) build/gen/shaders_%.h build/platform.o build/fg.o build/vk.o build/video.o build/nk_ui.o build/nk_impl.o build/mu.o $(GLFW_OBJ) | build/examples
 	$(CC) $(CFLAGS) $(WARN) $(INCLUDE) $< build/platform.o build/fg.o build/vk.o build/video.o build/nk_ui.o build/nk_impl.o build/mu.o $(GLFW_OBJ) -o $@ $(LIBS)
 
 build/examples:
@@ -121,6 +140,15 @@ $(TOON_SH_H): shaders/scene.slang shaders/sky.slang shaders/frame.slang shaders/
 
 $(EXAMPLES_SH_H): examples/art_styles.slang ../scripts/embed_shaders.py | build/gen
 	$(EMBED_SH) -o $@ --prefix SH --base-dir . --depfile $(@:.h=.d) examples/art_styles.slang
+
+$(TOON_PIPE_SH_H): shaders/nilo_toon_pass.slang ../scripts/embed_shaders.py | build/gen
+	$(EMBED_SH) -o $@ --prefix SH --base-dir . --depfile $(@:.h=.d) shaders/nilo_toon_pass.slang
+
+$(LAB_POST_SH_H): examples/lab_post.slang examples/lab_common.slang ../scripts/embed_shaders.py | build/gen
+	$(EMBED_SH) -o $@ --prefix SH --base-dir . --depfile $(@:.h=.d) examples/lab_post.slang
+
+$(LAB_SH_HS): build/gen/shaders_%.h: examples/%.slang examples/lab_common.slang ../scripts/embed_shaders.py | build/gen
+	$(EMBED_SH) -o $@ --prefix SH --base-dir . --depfile $(@:.h=.d) $<
 
 $(SMOKE_SH_H): tests/smoke.slang ../scripts/embed_shaders.py | build/gen
 	$(EMBED_SH) -o $@ --prefix SH --base-dir . --depfile $(@:.h=.d) tests/smoke.slang
@@ -175,6 +203,6 @@ clean:
 
 FORCE:
 
-.PHONY: all examples run shot check clean
+.PHONY: all examples labs nilo_toon run shot check clean
 
 -include $(wildcard build/*.d build/glfw/*.d build/gen/*.d)
