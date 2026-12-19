@@ -1,6 +1,7 @@
 #include "../../mu_lib/mu/mu_macros.h"
 #include "../../mu_lib/mu/mu_math.h"
 #include "../fg.h"
+#include "shaders_smoke.h"
 
 #include <assert.h>
 #include <stdio.h>
@@ -47,9 +48,9 @@ int main(void) {
     });
     assert(g);
 
-    ShaderId vs = shader_load(g, &(ShaderDesc){ .path = "tests/smoke.slang", .entry = "vs_fullscreen", .stage = STAGE_VERTEX });
-    ShaderId fs = shader_load(g, &(ShaderDesc){ .path = "tests/smoke.slang", .entry = "fs_blit", .stage = STAGE_FRAGMENT });
-    ShaderId cs = shader_load(g, &(ShaderDesc){ .path = "tests/smoke.slang", .entry = "cs_pattern", .stage = STAGE_COMPUTE });
+    ShaderId vs = shader_load_blob(g, &SH_SMOKE_VS_FULLSCREEN);
+    ShaderId fs = shader_load_blob(g, &SH_SMOKE_FS_BLIT);
+    ShaderId cs = shader_load_blob(g, &SH_SMOKE_CS_PATTERN);
 
     Pipe gfx_pipe  = pipe_gfx(g, vs, fs, FMT_RGBA8_UNORM);
     Pipe comp_pipe = pipe_compute(g, cs);

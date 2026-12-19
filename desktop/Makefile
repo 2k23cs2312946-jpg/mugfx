@@ -29,10 +29,16 @@
 CC      ?= cc
 CFLAGS  ?= -O2 -g
 WARN    := -std=c11 -Wall -Wextra -Werror -fno-strict-aliasing
-INCLUDE := -Iexternal/vulkan/include -I.
+INCLUDE := -Iexternal/vulkan/include -I. -Ibuild/gen
 LIBS    := -lm -ldl -lpthread
 # every object lists the headers it read in a .d file, so editing one rebuilds it
 DEPEND  := -MMD -MP
+
+EMBED_SH := python3 ../scripts/embed_shaders.py
+CORE_SH_H     := build/gen/shaders_core.h
+TOON_SH_H     := build/gen/shaders_toon.h
+EXAMPLES_SH_H := build/gen/shaders_examples.h
+SMOKE_SH_H    := build/gen/shaders_smoke.h
 
 GLFW_SRC := context init input monitor platform vulkan window egl_context osmesa_context \
             null_init null_monitor null_window null_joystick \
@@ -65,7 +71,7 @@ all: build/toon
 
 examples: $(EXAMPLE_BINS)
 
-build/examples/%: examples/%.c examples/showcase_app.h build/platform.o build/fg.o build/vk.o build/video.o build/nk_ui.o build/nk_impl.o build/mu.o $(GLFW_OBJ) | build/examples
+build/examples/%: examples/%.c examples/showcase_app.h $(EXAMPLES_SH_H) build/platform.o build/fg.o build/vk.o build/video.o build/nk_ui.o build/nk_impl.o build/mu.o $(GLFW_OBJ) | build/examples
 	$(CC) $(CFLAGS) $(WARN) $(INCLUDE) $< build/platform.o build/fg.o build/vk.o build/video.o build/nk_ui.o build/nk_impl.o build/mu.o $(GLFW_OBJ) -o $@ $(LIBS)
 
 build/examples:
@@ -80,7 +86,7 @@ build/smoke: build/smoke.o build/fg.o build/vk.o build/mu.o
 build/fg_test: build/fg_test.o build/fg.o build/vk.o build/mu.o
 	$(CC) $^ -o $@ $(LIBS)
 
-build/main.o: main.c Makefile | build
+build/main.o: main.c $(TOON_SH_H) Makefile | build
 	$(CC) $(CFLAGS) $(WARN) $(INCLUDE) $(DEPEND) -c $< -o $@
 
 build/platform.o: platform.c Makefile build/window-system
@@ -92,20 +98,35 @@ build/vk.o: vk.c Makefile | build
 build/fg.o: fg.c fg.h vk.h Makefile | build
 	$(CC) $(CFLAGS) $(WARN) $(INCLUDE) $(DEPEND) -c $< -o $@
 
-build/video.o: video.c video.h vk.h shaders/video_nv12_spv.h Makefile | build
+build/video.o: video.c video.h vk.h $(CORE_SH_H) Makefile | build
 	$(CC) $(CFLAGS) $(WARN) $(INCLUDE) $(DEPEND) -c $< -o $@
 
-build/nk_ui.o: nk_ui.c nk_ui.h nk_cfg.h fg.h vk.h platform.h video.h shaders/nuklear_spv.h Makefile | build
+build/nk_ui.o: nk_ui.c nk_ui.h nk_cfg.h fg.h vk.h platform.h video.h $(CORE_SH_H) Makefile | build
 	$(CC) $(CFLAGS) $(WARN) $(INCLUDE) $(DEPEND) -c $< -o $@
 
 build/nk_impl.o: nk_impl.c nk_cfg.h external/nuklear/nuklear.h Makefile | build
 	$(CC) $(CFLAGS) -std=c11 -w $(DEPEND) -c $< -o $@
 
-build/fg_test.o: tests/fg_test.c Makefile | build
+build/fg_test.o: tests/fg_test.c $(SMOKE_SH_H) Makefile | build
 	$(CC) $(CFLAGS) $(WARN) $(INCLUDE) $(DEPEND) -c $< -o $@
 
-build/smoke.o: tests/smoke.c Makefile | build
+build/smoke.o: tests/smoke.c $(SMOKE_SH_H) Makefile | build
 	$(CC) $(CFLAGS) $(WARN) $(INCLUDE) $(DEPEND) -c $< -o $@
+
+$(CORE_SH_H): shaders/nuklear.slang shaders/video_nv12.slang ../scripts/embed_shaders.py | build/gen
+	$(EMBED_SH) -o $@ --prefix SH --base-dir . --depfile $(@:.h=.d) shaders/nuklear.slang shaders/video_nv12.slang
+
+$(TOON_SH_H): shaders/scene.slang shaders/sky.slang shaders/frame.slang shaders/compute.slang shaders/shared.slang ../scripts/embed_shaders.py | build/gen
+	$(EMBED_SH) -o $@ --prefix SH --base-dir . --depfile $(@:.h=.d) shaders/scene.slang shaders/sky.slang shaders/frame.slang shaders/compute.slang
+
+$(EXAMPLES_SH_H): examples/art_styles.slang ../scripts/embed_shaders.py | build/gen
+	$(EMBED_SH) -o $@ --prefix SH --base-dir . --depfile $(@:.h=.d) examples/art_styles.slang
+
+$(SMOKE_SH_H): tests/smoke.slang ../scripts/embed_shaders.py | build/gen
+	$(EMBED_SH) -o $@ --prefix SH --base-dir . --depfile $(@:.h=.d) tests/smoke.slang
+
+build/gen:
+	mkdir -p $@
 
 build/mu.o: ../mu_lib/mu.c Makefile | build
 	$(CC) $(CFLAGS) $(WARN) $(DEPEND) -c $< -o $@
@@ -156,4 +177,4 @@ FORCE:
 
 .PHONY: all examples run shot check clean
 
--include $(wildcard build/*.d build/glfw/*.d)
+-include $(wildcard build/*.d build/glfw/*.d build/gen/*.d)

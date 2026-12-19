@@ -2386,6 +2386,32 @@ static bool reflected_capabilities_supported(Gpu *g, const SpvReflectShaderModul
     return true;
 }
 #endif
+/* Embedded-first loader: uses blob->code directly (zero filesystem I/O). */
+ShaderId shader_load_blob(Gpu *g, const ShaderBlob *blob) {
+    if (!g || !blob || !blob->code.data || !blob->code.size) {
+        if (g) fail(g, "invalid shader blob");
+        return SHADER_NONE;
+    }
+#ifdef VK_MOBILE_WITH_SHADERC
+    if (getenv("MU_SHADER_REBUILD") && blob->source_path && blob->source_path[0]) {
+        FILE *f = fopen(blob->source_path, "rb");
+        if (f) {
+            fclose(f);
+            return shader_load(g, &(ShaderDesc){
+                .path  = blob->source_path,
+                .entry = blob->entry ? blob->entry : "main",
+                .stage = blob->stage,
+            });
+        }
+    }
+#endif
+    return shader_load(g, &(ShaderDesc){
+        .code  = blob->code,
+        .entry = blob->entry ? blob->entry : "main",
+        .stage = blob->stage,
+    });
+}
+
 ShaderId shader_load(Gpu *g, const ShaderDesc *desc) {
     if (!g || !desc || (!desc->path && (!desc->code.data || !desc->code.size)) ||
         (desc->stage != STAGE_COMPUTE && desc->stage != STAGE_VERTEX && desc->stage != STAGE_FRAGMENT) ||

@@ -2660,6 +2660,32 @@ ShaderId shader_load(Gpu *g, const ShaderDesc *desc)
     return (ShaderId)g->shader_count;
 }
 
+/* Embedded-first loader: uses blob->code directly (zero filesystem I/O).
+ * When MU_SHADER_REBUILD=1 and blob->source_path exists, recompiles via slangc. */
+ShaderId shader_load_blob(Gpu *g, const ShaderBlob *blob)
+{
+    MU_ASSERT(blob && blob->code.data && blob->code.size);
+    if (getenv("MU_SHADER_REBUILD") && blob->source_path && blob->source_path[0])
+    {
+        FILE *f = fopen(blob->source_path, "rb");
+        if (f)
+        {
+            fclose(f);
+            return shader_load(g, &(ShaderDesc){
+                .path  = blob->source_path,
+                .entry = blob->entry ? blob->entry : "main",
+                .stage = blob->stage,
+            });
+        }
+    }
+    return shader_load(g, &(ShaderDesc){
+        .code  = blob->code,
+        .path  = blob->source_path,
+        .entry = blob->entry ? blob->entry : "main",
+        .stage = blob->stage,
+    });
+}
+
 Pipe pipe_create(Gpu *g, const PipeDesc *desc)
 {
     VkPipelineCreationFeedback           feedback[2]   = { { 0 } }; /* the pipeline, then its one stage */

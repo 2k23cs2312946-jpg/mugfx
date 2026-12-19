@@ -19,6 +19,7 @@
 #include "../fg.h"
 #include "../nk_ui.h"
 #include "../video.h"
+#include "shaders_examples.h"
 
 #define STB_IMAGE_WRITE_IMPLEMENTATION
 #include "../external/glfw/deps/stb_image_write.h"
@@ -228,19 +229,18 @@ static int showcase_run(int argc, char **argv, const ShowcaseConfig *cfg,
     }
     upload_end(g, up);
 
-    const char *sh_path = "examples/art_styles.slang";
-    ShaderId vs_sc   = shader_load(g, &(ShaderDesc){ .path = sh_path, .entry = "vs_scene", .stage = STAGE_VERTEX });
-    ShaderId fs_sc   = shader_load(g, &(ShaderDesc){ .path = sh_path, .entry = "fs_scene", .stage = STAGE_FRAGMENT });
-    ShaderId vs_sh   = shader_load(g, &(ShaderDesc){ .path = sh_path, .entry = "vs_shadow", .stage = STAGE_VERTEX });
-    ShaderId vs_sky  = shader_load(g, &(ShaderDesc){ .path = sh_path, .entry = "vs_sky", .stage = STAGE_VERTEX });
-    ShaderId fs_sky  = shader_load(g, &(ShaderDesc){ .path = sh_path, .entry = "fs_sky", .stage = STAGE_FRAGMENT });
-    ShaderId vs_scr  = shader_load(g, &(ShaderDesc){ .path = sh_path, .entry = "vs_screen", .stage = STAGE_VERTEX });
-    ShaderId fs_pre  = shader_load(g, &(ShaderDesc){ .path = sh_path, .entry = "fs_bloom_prefilter", .stage = STAGE_FRAGMENT });
-    ShaderId fs_dn   = shader_load(g, &(ShaderDesc){ .path = sh_path, .entry = "fs_bloom_down", .stage = STAGE_FRAGMENT });
-    ShaderId fs_up   = shader_load(g, &(ShaderDesc){ .path = sh_path, .entry = "fs_bloom_up", .stage = STAGE_FRAGMENT });
-    ShaderId fs_dp   = shader_load(g, &(ShaderDesc){ .path = sh_path, .entry = "fs_dof_prep", .stage = STAGE_FRAGMENT });
-    ShaderId fs_dg   = shader_load(g, &(ShaderDesc){ .path = sh_path, .entry = "fs_dof_gather", .stage = STAGE_FRAGMENT });
-    ShaderId fs_cmp  = shader_load(g, &(ShaderDesc){ .path = sh_path, .entry = "fs_composite", .stage = STAGE_FRAGMENT });
+    ShaderId vs_sc   = shader_load_blob(g, &SH_ART_STYLES_VS_SCENE);
+    ShaderId fs_sc   = shader_load_blob(g, &SH_ART_STYLES_FS_SCENE);
+    ShaderId vs_sh   = shader_load_blob(g, &SH_ART_STYLES_VS_SHADOW);
+    ShaderId vs_sky  = shader_load_blob(g, &SH_ART_STYLES_VS_SKY);
+    ShaderId fs_sky  = shader_load_blob(g, &SH_ART_STYLES_FS_SKY);
+    ShaderId vs_scr  = shader_load_blob(g, &SH_ART_STYLES_VS_SCREEN);
+    ShaderId fs_pre  = shader_load_blob(g, &SH_ART_STYLES_FS_BLOOM_PREFILTER);
+    ShaderId fs_dn   = shader_load_blob(g, &SH_ART_STYLES_FS_BLOOM_DOWN);
+    ShaderId fs_up   = shader_load_blob(g, &SH_ART_STYLES_FS_BLOOM_UP);
+    ShaderId fs_dp   = shader_load_blob(g, &SH_ART_STYLES_FS_DOF_PREP);
+    ShaderId fs_dg   = shader_load_blob(g, &SH_ART_STYLES_FS_DOF_GATHER);
+    ShaderId fs_cmp  = shader_load_blob(g, &SH_ART_STYLES_FS_COMPOSITE);
 
     Pipe p_sc  = pipe_create(g, &(PipeDesc){ .name = "scene", .vertex = vs_sc, .fragment = fs_sc });
     Pipe p_sh  = pipe_create(g, &(PipeDesc){ .name = "shadow", .vertex = vs_sh });
