@@ -149,7 +149,7 @@ int main(int argc, char **argv)
         M_LANTERN, M_DROP, M_BENCH, M_FLOWER, M_COUNT
     };
     mu_shape shapes[M_COUNT];
-    shapes[M_FLOOR]     = mu_shape_disk(18.0f, 48, 8);
+    shapes[M_FLOOR]     = mu_shape_disk(42.0f, 48, 8);
     shapes[M_ARCH]      = mu_shape_arch(8.4f, 7.2f, 0.28f, 0.30f, 24);
     shapes[M_BASIN_RIM] = mu_shape_rounded_cylinder(2.1f, 0.45f, 0.12f, 36, 3);
     shapes[M_WATER]     = mu_shape_disk(1.88f, 32, 6);
@@ -354,7 +354,7 @@ int main(int argc, char **argv)
         memcpy(sc_push.light_view_proj, lvp, sizeof(mu_mat4));
         mu_vec4_make(sc_push.camera, eye[0], eye[1], eye[2], t_sec);
         mu_vec4_make(sc_push.sun, sun_d[0], sun_d[1], sun_d[2], 22.0f / 2048.0f);
-        mu_vec4_make(sc_push.sun_color, 1.48f, 1.24f, 0.92f, 1.0f / 2048.0f);
+        mu_vec4_make(sc_push.sun_color, 1.18f, 1.02f, 0.80f, 1.0f / 2048.0f);
         mu_vec4_make(sc_push.sky_color, 0.56f, 0.74f, 0.92f, (float)mode);
         mu_vec4_make(sc_push.fog_params, 0.88f, 0.82f, 0.70f, 0.014f);
         sc_push.shadow_map = image_sampled_id(g, shadow_map);

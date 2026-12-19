@@ -228,30 +228,26 @@ SceneTargets fs_sky(ScreenVaryings i, uniform SkyPush push)
     float3 dir = mu_safe_normalize(wp.xyz / wp.w - push.camera.xyz);
     float  t   = push.camera.w;
 
-    float h = mu_saturate(dir.y);
-    float3 sky = lerp(push.horizon.rgb, push.mid_sky.rgb, smoothstep(0.0, 0.28, h));
-    sky = lerp(sky, push.zenith.rgb, smoothstep(0.24, 0.85, h));
+    float h = mu_saturate(dir.y * 2.2);
+    float3 sky = lerp(push.horizon.rgb, push.mid_sky.rgb, smoothstep(0.0, 0.35, h));
+    sky = lerp(sky, push.zenith.rgb, smoothstep(0.28, 0.95, h));
 
-    /* Multi-bank Ghibli painted cumulus castles + stratus + cirrus across horizon */
-    float sky_y = max(dir.y, 0.04);
-    float2 cloud_p = dir.xz / (sky_y * 2.2 + 0.28);
-    float c1 = mu_cloud_cumulus((cloud_p - float2(-0.45, -1.05)) * 0.65, t * 0.15, 2.2, 11u);
-    float c2 = mu_cloud_cumulus((cloud_p - float2( 0.55, -1.15)) * 0.70, t * 0.12, 2.0, 23u);
-    float c3 = mu_cloud_cumulus((cloud_p - float2( 0.05, -1.45)) * 0.55, t * 0.10, 1.8, 37u);
-    float stratus = mu_cloud_stratus(cloud_p * 0.45, t * 0.18, 2.1, 17u);
-    float cirrus  = mu_cloud_cirrus(cloud_p * 0.28, t * 0.08, 1.6, 0.9, 0.3, 29u);
-    float horizon_fade = smoothstep(0.03, 0.20, dir.y);
-    float raw_cloud = max(max(c1, c2), c3) * 1.35 + stratus * 0.45 + cirrus * 0.25;
-    float puff = smoothstep(0.14, 0.48, raw_cloud) * horizon_fade;
-    float3 cl_shad = lerp(push.mid_sky.rgb, push.horizon.rgb, 0.35) * 0.74;
-    float3 cl_col  = lerp(cl_shad, push.cloud_tint.rgb, smoothstep(0.18, 0.62, raw_cloud + dir.y * 0.35));
+    /* Towering Ghibli cumulus banks + sunlit cloud ridges across upper sky */
+    float az_c = atan2(dir.x, -dir.z);
+    float horizon_fade = smoothstep(0.025, 0.095, dir.y);
+    float2 cp = float2(az_c * 2.2 + t * 0.015, (dir.y - 0.05) * 8.5);
+    float c_bank = mu_fbm4(mu_domain_warp2(cp * float2(1.1, 0.75), 0.55), 2.05, 0.54);
+    float c_puff = mu_cloud_cumulus(float2((az_c + 0.36) * 0.45, (dir.y - 0.11) * 1.6), t * 0.12, 1.4, 11u);
+    float c_billow = c_bank * 0.95 + c_puff * 1.25 - smoothstep(0.14, 0.26, dir.y) * 0.18;
+    float puff = smoothstep(0.42, 0.64, c_billow) * horizon_fade;
+    float3 cl_shad = lerp(float3(0.56, 0.70, 0.90), push.mid_sky.rgb, 0.30);
+    float3 cl_col  = lerp(cl_shad, push.cloud_tint.rgb * 1.38, smoothstep(0.46, 0.74, c_billow + dir.y * 1.2));
     sky = lerp(sky, cl_col, puff * 0.95);
 
-    /* Distant atmospheric mountain silhouettes along horizon */
-    float az = atan2(dir.x, dir.z);
-    float m_h = 0.035 + 0.028 * sin(az * 3.0 + 0.6) + 0.016 * cos(az * 7.0 - 0.4);
-    if (dir.y > -0.02 && dir.y < m_h) {
-        sky = lerp(push.horizon.rgb, push.mid_sky.rgb * 0.65, 0.45);
+    /* Distant atmospheric mountain silhouettes just above horizon */
+    float m_h = 0.022 + 0.015 * sin(az_c * 3.2 + 0.6) + 0.008 * cos(az_c * 7.0 - 0.4);
+    if (dir.y > -0.10 && dir.y < m_h) {
+        sky = lerp(float3(0.46, 0.66, 0.80), float3(0.24, 0.46, 0.66), 0.55);
     }
 
     /* Warm sun halo */

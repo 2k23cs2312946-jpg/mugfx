@@ -255,14 +255,14 @@ SceneTargets fs_sky(ScreenVaryings i, uniform SkyPush push)
     float3 disc_col = (mode == 2u) ? float3(1.15, 0.95, 0.72) : float3(0.96, 0.34, 0.20);
     sky = lerp(sky, disc_col, sun_disc * 0.85);
 
-    /* Distant Mt. Fuji woodblock cone + snow cap along -Z */
+    /* Distant Mt. Fuji woodblock cone + snow cap along -Z framed within sky horizon */
     float az = atan2(dir.x, -dir.z);
-    float fuji_x = az * 1.45;
-    float fuji_h = max(0.0, 0.24 * exp(-fuji_x * fuji_x * 4.2) - 0.02);
-    float foot_h = 0.055 + 0.022 * sin(az * 4.0 + 0.5) + 0.012 * cos(az * 9.0);
+    float fuji_x = az * 1.95 - 0.12;
+    float fuji_h = max(-0.08, 0.135 * exp(-fuji_x * fuji_x * 6.5) - 0.015);
+    float foot_h = 0.018 + 0.014 * sin(az * 4.0 + 0.5) + 0.008 * cos(az * 9.0);
     if (dir.y > -0.10 && dir.y < fuji_h) {
-        float snow = smoothstep(fuji_h - 0.065, fuji_h - 0.025, dir.y + 0.01 * sin(az * 24.0));
-        float3 mtn = (mode == 1u) ? float3(0.32, 0.32, 0.33) : lerp(float3(0.14, 0.20, 0.36), push.horizon.rgb, 0.35);
+        float snow = smoothstep(fuji_h - 0.042, fuji_h - 0.015, dir.y + 0.007 * sin(az * 28.0));
+        float3 mtn = (mode == 1u) ? float3(0.32, 0.32, 0.33) : lerp(float3(0.14, 0.22, 0.38), push.horizon.rgb, 0.32);
         float3 cap = (mode == 1u) ? float3(0.94, 0.91, 0.84) : float3(0.95, 0.93, 0.90);
         sky = lerp(mtn, cap, snow);
     } else if (dir.y > -0.10 && dir.y < foot_h) {

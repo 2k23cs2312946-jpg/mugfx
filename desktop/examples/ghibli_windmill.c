@@ -166,7 +166,7 @@ int main(int argc, char **argv)
         M_HUB, M_SPAR, M_SAIL, M_BRIDGE, M_TREE, M_CANOPY, M_ROCK, M_PETAL, M_COUNT
     };
     mu_shape shapes[M_COUNT];
-    shapes[M_STREAM]    = mu_shape_disk(30.0f, 52, 10);
+    shapes[M_STREAM]    = mu_shape_disk(48.0f, 52, 10);
     shapes[M_HILL]      = mu_shape_hemisphere(28, 14, 4.8f);
     mu_shape_taubin_smooth(&shapes[M_HILL], 2, 0.45f, -0.47f);
     shapes[M_PLINTH]    = mu_shape_rounded_cylinder(1.42f, 0.55f, 0.12f, 24, 3);
@@ -195,7 +195,7 @@ int main(int argc, char **argv)
     GhiObj objs[64];
     uint32_t n = 0;
     /* Meadow river + emerald rolling hilltop + secondary bluff */
-    objs[n++] = (GhiObj){ M_STREAM, { 0, -0.06f, 0 }, {0,0,0}, {1,1,1}, {0.22f,0.62f,0.78f}, {0.10f,0.34f,0.56f}, 2, 0.0f, 1.0f, 0, true, -1 };
+    objs[n++] = (GhiObj){ M_STREAM, { 0, -0.06f, 0 }, {0,0,0}, {1,1,1}, {0.10f,0.44f,0.74f}, {0.04f,0.22f,0.52f}, 2, 0.0f, 1.0f, 0, true, -1 };
     objs[n++] = (GhiObj){ M_HILL,   { 0, -1.65f,-0.8f}, {0,0,0}, {1.25f,0.66f,1.08f}, {0.36f,0.70f,0.30f}, {0.16f,0.38f,0.34f}, 1, 0.25f, 1.0f, 0, false, -1 };
     objs[n++] = (GhiObj){ M_HILL,   {-4.5f,-1.85f,-1.8f},{0,0.4f,0},{0.78f,0.52f,0.78f},{0.34f,0.66f,0.28f},{0.15f,0.36f,0.33f},1, 0.25f, 0.96f, 0, false, -1 };
     objs[n++] = (GhiObj){ M_BRIDGE, {-0.4f,-0.15f, 4.4f},{0,1.42f,0},{1,1,1}, {0.72f,0.68f,0.60f}, {0.34f,0.36f,0.45f}, 0, 0.65f, 0.95f, 0, false, -1 };
@@ -456,10 +456,10 @@ int main(int argc, char **argv)
                 mu_vec4_make(sk.horizon,    0.56f, 0.42f, 0.58f, 1);
                 mu_vec4_make(sk.cloud_tint, 0.78f, 0.66f, 0.86f, (float)mode);
             } else {
-                mu_vec4_make(sk.zenith,     0.12f, 0.44f, 0.86f, 1);
-                mu_vec4_make(sk.mid_sky,    0.42f, 0.72f, 0.94f, 1);
-                mu_vec4_make(sk.horizon,    0.78f, 0.90f, 0.96f, 1);
-                mu_vec4_make(sk.cloud_tint, 1.00f, 0.98f, 0.94f, (float)mode);
+                mu_vec4_make(sk.zenith,     0.05f, 0.28f, 0.78f, 1);
+                mu_vec4_make(sk.mid_sky,    0.20f, 0.56f, 0.94f, 1);
+                mu_vec4_make(sk.horizon,    0.66f, 0.86f, 0.98f, 1);
+                mu_vec4_make(sk.cloud_tint, 1.05f, 1.02f, 0.96f, (float)mode);
             }
             bind_pipe(p, p_sky); set_state(p, st_sky);
             draw_push(p, sk, 3, 1);

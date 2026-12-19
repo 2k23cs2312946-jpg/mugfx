@@ -94,17 +94,17 @@ typedef struct {
     bool     two_sided;
 } BioObj;
 
-/* Organic perforated coral reef arch SDF for mu_shape_from_sdf */
+/* Organic perforated vertical coral reef arch SDF for mu_shape_from_sdf */
 static float reef_arch_sdf(mu_vec3 p, void *user)
 {
     (void)user;
-    float rx = sqrtf(p[0] * p[0] * 0.52f + p[2] * p[2] * 1.1f);
-    float ring = sqrtf((rx - 2.35f) * (rx - 2.35f) + (p[1] - 0.15f) * (p[1] - 0.15f)) - 0.72f;
-    float pill_l = sqrtf((p[0] + 2.8f) * (p[0] + 2.8f) + (p[1] + 0.55f) * (p[1] + 0.55f) * 1.8f + p[2] * p[2]) - 1.15f;
-    float pill_r = sqrtf((p[0] - 2.8f) * (p[0] - 2.8f) + (p[1] + 0.55f) * (p[1] + 0.55f) * 1.8f + p[2] * p[2]) - 1.15f;
-    float d = fminf(ring, fminf(pill_l, pill_r));
-    /* Subtle coral brain ridges without breaking arch continuity */
-    float g = sinf(p[0] * 3.1f) * cosf(p[1] * 3.1f) + sinf(p[1] * 3.1f) * cosf(p[2] * 3.1f);
+    float rxy = sqrtf(p[0] * p[0] * 0.65f + fmaxf(p[1], -0.4f) * fmaxf(p[1], -0.4f));
+    float arch = sqrtf((rxy - 2.35f) * (rxy - 2.35f) + p[2] * p[2] * 1.4f) - 0.68f;
+    if (p[1] < -0.55f) arch = fmaxf(arch, -p[1] - 0.85f);
+    float pill_l = sqrtf((p[0] + 2.85f) * (p[0] + 2.85f) + (p[1] + 0.35f) * (p[1] + 0.35f) * 1.4f + p[2] * p[2]) - 0.95f;
+    float pill_r = sqrtf((p[0] - 2.85f) * (p[0] - 2.85f) + (p[1] + 0.35f) * (p[1] + 0.35f) * 1.4f + p[2] * p[2]) - 0.95f;
+    float d = fminf(arch, fminf(pill_l, pill_r));
+    float g = sinf(p[0] * 3.0f) * cosf(p[1] * 3.0f) + sinf(p[1] * 3.0f) * cosf(p[2] * 3.0f);
     return d - 0.08f * g;
 }
 
@@ -179,9 +179,9 @@ int main(int argc, char **argv)
     };
     mu_shape shapes[M_COUNT];
     shapes[M_SEABED]    = mu_shape_disk(24.0f, 52, 10);
-    shapes[M_CORAL_SDF] = mu_shape_from_sdf(reef_arch_sdf, NULL, (mu_vec3){ -4.4f, -1.6f, -2.5f }, (mu_vec3){ 4.4f, 2.4f, 2.5f }, 40, 0.0f);
+    shapes[M_CORAL_SDF] = mu_shape_from_sdf(reef_arch_sdf, NULL, (mu_vec3){ -4.4f, -1.1f, -2.0f }, (mu_vec3){ 4.4f, 3.4f, 2.0f }, 40, 0.0f);
     shapes[M_ROCK]      = mu_shape_facet_rock(2, 1.15f, 99u, 8);
-    shapes[M_SHELL]     = mu_shape_seashell(18, 56, 4, 0.22f, 0.055f, 0.09f);
+    shapes[M_SHELL]     = mu_shape_seashell(18, 48, 3, 0.18f, 0.07f, 0.09f);
     static const mu_shape_superformula SF_ANEM = { .m1 = 7.0f, .n11 = 0.55f, .n12 = 1.6f, .n13 = 1.6f, .m2 = 7.0f, .n21 = 0.55f, .n22 = 1.6f, .n23 = 1.6f };
     shapes[M_ANEMONE]   = mu_shape_supershape(&SF_ANEM, 36, 20, 0.65f);
     shapes[M_BELL]      = mu_shape_hemisphere(28, 12, 0.78f);
@@ -197,13 +197,13 @@ int main(int argc, char **argv)
     uint32_t n = 0;
     /* Seabed & SDF coral karst bridge */
     objs[n++] = (BioObj){ M_SEABED,    {0,-0.02f,0}, {0,0,0}, {1,1,1}, {0.10f,0.16f,0.24f}, {0.02f,0.08f,0.14f}, 0, 0, 0, 0.0f, true };
-    objs[n++] = (BioObj){ M_CORAL_SDF, {0, 0.95f,-0.5f}, {0, 0.15f, 0}, {1.15f,1.15f,1.15f}, {0.18f,0.24f,0.34f}, {0.08f,0.78f,0.92f}, 1, 0, 0, 0.0f, false };
+    objs[n++] = (BioObj){ M_CORAL_SDF, {0, 0.85f,-0.6f}, {0, 0.08f, 0}, {1.05f,1.05f,1.05f}, {0.16f,0.22f,0.34f}, {0.08f,0.78f,0.92f}, 1, 0, 0, 0.0f, false };
     objs[n++] = (BioObj){ M_ROCK,      {-4.5f, 0.25f,-2.2f}, {0,0.4f,0}, {1.5f,1.0f,1.3f}, {0.12f,0.16f,0.22f}, {0.04f,0.20f,0.35f}, 0, 0, 0, 0.0f, false };
     objs[n++] = (BioObj){ M_ROCK,      { 4.6f, 0.22f,-2.0f}, {0,-0.6f,0},{1.4f,0.9f,1.2f}, {0.12f,0.16f,0.22f}, {0.04f,0.20f,0.35f}, 0, 0, 0, 0.0f, false };
 
     /* Nautilus shells & iridescent seabed pearls */
-    objs[n++] = (BioObj){ M_SHELL, { -1.6f, 0.42f, 2.2f }, {-0.35f, 0.8f, 0.15f}, {0.95f,0.95f,0.95f}, {0.86f,0.78f,0.68f}, {0.2f,0.7f,0.8f}, 2, 0, 380.0f, 0.0f, true };
-    objs[n++] = (BioObj){ M_SHELL, {  2.1f, 0.36f, 2.5f }, {-0.20f,-1.1f,-0.10f},{0.78f,0.78f,0.78f}, {0.90f,0.72f,0.76f}, {0.9f,0.3f,0.7f}, 2, 1.2f, 520.0f, 0.0f, true };
+    objs[n++] = (BioObj){ M_SHELL, { -1.6f, 0.52f, 2.2f }, {-1.05f, 0.6f, 0.2f}, {1.05f,1.05f,1.05f}, {0.86f,0.78f,0.68f}, {0.2f,0.7f,0.8f}, 2, 0, 380.0f, 0.0f, true };
+    objs[n++] = (BioObj){ M_SHELL, {  2.1f, 0.45f, 2.5f }, {-0.95f,-0.9f,-0.1f},{0.88f,0.88f,0.88f}, {0.90f,0.72f,0.76f}, {0.9f,0.3f,0.7f}, 2, 1.2f, 520.0f, 0.0f, true };
     objs[n++] = (BioObj){ M_PEARL, {  0.1f, 0.22f, 1.3f }, {0,0,0}, {1,1,1}, {0.92f,0.94f,0.98f}, {0.4f,0.9f,1.0f}, 2, 0, 440.0f, 0.0f, false };
 
     /* Glowing hydrothermal crystals */

@@ -153,12 +153,14 @@ SceneTargets fs_scene(SceneVaryings i, uniform ScenePush push)
 
     float3 alb = inst.base.rgb;
     float3 shd = inst.shade.rgb;
-    /* Subtle painted tile variation on terracotta courtyard */
+    /* Rich painterly pigment variation for Kuwahara brush clustering */
+    float stroke_mottle = mu_fbm4(i.world.xz * 2.2 + float2(i.world.y * 1.4, -i.world.y), 2.0, 0.5);
+    alb *= lerp(0.82, 1.18, stroke_mottle);
     if (kind == 4u) {
         float2 cell = floor(i.world.xz * 1.4);
         float h = mu_hash01(uint3(uint2(cell + 100.0), 7u));
         float tile_edge = smoothstep(0.02, 0.06, min(frac(i.world.x * 1.4), frac(i.world.z * 1.4)));
-        alb *= lerp(0.84, 1.08, h) * lerp(0.75, 1.0, tile_edge);
+        alb *= lerp(0.74, 1.16, h) * lerp(0.68, 1.0, tile_edge);
     }
 
     float3 col;
@@ -305,7 +307,7 @@ float4 fs_composite(ScreenVaryings i, uniform PostPush push) : SV_Target0
     for (int y = -3; y <= 3; ++y) {
         for (int x = -3; x <= 3; ++x) {
             float2 off = float2((float)x, (float)y);
-            float3 tap = col_m.SampleLevel(s, i.uv + off * px * (rad * 0.65), 0.0).rgb;
+            float3 tap = col_m.SampleLevel(s, i.uv + off * px * (rad * 1.15), 0.0).rgb;
             float  w   = mu_kuwahara_aniso_weight(off, tangent, aniso, 1.8);
             if (x >= 0 && y >= 0) s0 = mu_kuwahara_sector_add(s0, tap, w);
             if (x <= 0 && y >= 0) s1 = mu_kuwahara_sector_add(s1, tap, w);

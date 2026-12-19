@@ -151,7 +151,7 @@ int main(int argc, char **argv)
         M_BRIDGE, M_PLINTH, M_POST, M_LANT_BODY, M_LANT_ROOF, M_TREE, M_CANOPY, M_COUNT
     };
     mu_shape shapes[M_COUNT];
-    shapes[M_POND]       = mu_shape_disk(26.0f, 56, 12);
+    shapes[M_POND]       = mu_shape_disk(46.0f, 56, 12);
     shapes[M_ISLAND]     = mu_shape_rounded_cylinder(3.4f, 0.42f, 0.14f, 36, 4);
     shapes[M_ROCK]       = mu_shape_facet_rock(2, 0.95f, 401u, 10);
     shapes[M_STEP]       = mu_shape_rounded_cylinder(0.46f, 0.18f, 0.04f, 18, 2);
