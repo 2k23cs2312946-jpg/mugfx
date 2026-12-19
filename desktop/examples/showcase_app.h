@@ -17,6 +17,8 @@
 
 #include "../platform.h"
 #include "../fg.h"
+#include "../nk_ui.h"
+#include "../video.h"
 
 #define STB_IMAGE_WRITE_IMPLEMENTATION
 #include "../external/glfw/deps/stb_image_write.h"
@@ -164,17 +166,23 @@ static int showcase_run(int argc, char **argv, const ShowcaseConfig *cfg,
                         ScObj *objs, uint32_t obj_count)
 {
     const char *shot_path = NULL;
+    VideoCli vcli = video_cli_defaults();
     int width = 1280, height = 720, msaa = 4, frame_limit = 0, validate = 1;
     for (int a = 1; a < argc; ++a)
     {
         if (!strcmp(argv[a], "--shot") && a + 1 < argc) shot_path = argv[++a];
+        else if (video_cli_parse(&vcli, argc, argv, &a)) {}
         else if (!strcmp(argv[a], "--width") && a + 1 < argc) width = atoi(argv[++a]);
         else if (!strcmp(argv[a], "--height") && a + 1 < argc) height = atoi(argv[++a]);
         else if (!strcmp(argv[a], "--msaa") && a + 1 < argc) msaa = atoi(argv[++a]);
         else if (!strcmp(argv[a], "--frames") && a + 1 < argc) frame_limit = atoi(argv[++a]);
         else if (!strcmp(argv[a], "--validate") && a + 1 < argc) validate = atoi(argv[++a]);
     }
-    frame_limit = frame_limit ? frame_limit : (shot_path ? 6 : INT32_MAX);
+    bool headless = shot_path != NULL || vcli.path != NULL;
+    if (vcli.path)
+        frame_limit = (int)video_cli_frame_limit(&vcli, (uint32_t)frame_limit);
+    else
+        frame_limit = frame_limit ? frame_limit : (shot_path ? 6 : INT32_MAX);
 
     Gpu *g = gpu_create(&(GpuDesc){
         .name = cfg->title, .width = (uint32_t)width, .height = (uint32_t)height,
@@ -183,10 +191,10 @@ static int showcase_run(int argc, char **argv, const ShowcaseConfig *cfg,
     });
     Platform *win = platform_create(&(PlatformDesc){
         .title = cfg->title, .width = (uint32_t)width, .height = (uint32_t)height,
-        .headless = shot_path != NULL,
+        .headless = headless,
     });
     MuInputState *input = platform_input(win);
-    if (!shot_path)
+    if (!headless)
         gpu_set_surface(g, platform_create_surface(win, gpu_raw_instance(g)));
 
     /* Ensure every mesh has valid normals before upload */
@@ -276,6 +284,28 @@ static int showcase_run(int argc, char **argv, const ShowcaseConfig *cfg,
     DrawState st_add = { .blend = BLEND_ADD, .write_mask = 0xffff };
 
     Fg *fg = fg_create(g);
+    NkUi *ui = nk_ui_create(g, win);
+    NkVideoUi vui;
+    char default_vid[128];
+    snprintf(default_vid, sizeof default_vid, "%s.mp4", cfg->title ? cfg->title : "showcase");
+    for (char *c = default_vid; *c; ++c)
+        if (*c == ' ') *c = '_';
+    nk_video_ui_init_from_cli(&vui, default_vid, &vcli);
+    if (vcli.path)
+    {
+        vui.visible = vcli.include_ui;
+        if (!nk_video_ui_toggle(&vui, g))
+        {
+            log_error("video start failed: %s", vui.status);
+            nk_ui_destroy(ui);
+            fg_destroy(fg);
+            gpu_destroy(g);
+            platform_destroy(win);
+            return 1;
+        }
+        log_info("recording %s (%d frames @ %d fps, %s)", vcli.path, frame_limit, vui.fps, video_backend_name(vui.video));
+    }
+
     uint8_t *pixels = NULL;
     float orbit = cfg->orbit_deg * (MU_PI / 180.0f);
     float elev  = cfg->elev_deg * (MU_PI / 180.0f);
@@ -285,23 +315,35 @@ static int showcase_run(int argc, char **argv, const ShowcaseConfig *cfg,
 
     for (int frame = 0; frame < frame_limit && platform_poll(win); ++frame)
     {
-        if (!shot_path)
+        bool ui_mouse = !headless && nk_ui_wants_mouse(ui);
+        bool ui_kbd   = !headless && nk_ui_wants_keyboard(ui);
+        if (!headless)
         {
             if (mu_input_key_pressed(input, MU_KEY_ESCAPE)) break;
-            if (mu_input_key_pressed(input, MU_KEY_SPACE)) paused = !paused;
-            if (mu_input_mouse_down(input, MU_MOUSE_LEFT))
+            if (mu_input_key_pressed(input, MU_KEY_F1)) vui.visible = !vui.visible;
+            if (mu_input_key_pressed(input, MU_KEY_F9)) nk_video_ui_toggle(&vui, g);
+            if (!ui_kbd && mu_input_key_pressed(input, MU_KEY_SPACE)) paused = !paused;
+            if (!ui_mouse && mu_input_mouse_down(input, MU_MOUSE_LEFT))
             {
                 orbit -= input->mouse_dx * 0.006f;
                 elev = MU_CLAMP(elev + input->mouse_dy * 0.006f, -0.2f, 1.3f);
             }
-            dist = MU_CLAMP(dist - input->wheel_y * 1.2f, 4.0f, 60.0f);
+            if (!ui_mouse)
+                dist = MU_CLAMP(dist - input->wheel_y * 1.2f, 4.0f, 60.0f);
             uint32_t ww = 0, wh = 0;
             platform_size(win, &ww, &wh);
             gpu_resize(g, ww, wh);
         }
+        float step_dt = (headless || (vui.video && vui.fixed_dt)) ? (1.0f / (float)vui.fps) : (1.0f / 60.0f);
         if (!paused) {
-            t_sec += 1.0f / 60.0f;
-            if (cfg->tick) cfg->tick(1.0f / 60.0f, t_sec, objs, obj_count, cfg->tick_user);
+            t_sec += step_dt;
+            if (cfg->tick) cfg->tick(step_dt, t_sec, objs, obj_count, cfg->tick_user);
+        }
+        bool draw_ui = vui.visible && (!headless || vcli.include_ui);
+        if (draw_ui)
+        {
+            nk_ui_begin(ui, step_dt);
+            nk_video_ui_window(ui, g, &vui);
         }
 
         if (!frame_begin(g)) { mu_sleep_ms(16); continue; }
@@ -460,19 +502,30 @@ static int showcase_run(int argc, char **argv, const ShowcaseConfig *cfg,
         post.bloom_map = image_sub_sampled_id(g, SUB(bloom));
         post.dof_map   = image_sampled_id(g, dof_blur);
 
+        bool need_shot = capture || (vui.video != NULL);
         Image outs[2] = { frame_image(g), targets[T_SHOT] };
-        uint32_t out_n = 1u + (uint32_t)capture;
+        uint32_t out_n = 1u + (uint32_t)need_shot;
+        FgImage fg_outs[2] = { FG_IMAGE_NIL, FG_IMAGE_NIL };
         for (uint32_t i = 0; i < out_n; ++i)
         {
-            FgImage fg_out = (i == 0) ? fg_swapchain(fg, outs[0])
-                                      : fg_import_ex(fg, outs[1], VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, false);
-            FG_PASS(fg, p, .name = "composite", .pipe = p_cmp, .colors = { rt_write(fg_out) },
+            fg_outs[i] = (i == 0) ? fg_swapchain(fg, outs[0])
+                                  : fg_import_ex(fg, outs[1], VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, false);
+            FG_PASS(fg, p, .name = "composite", .pipe = p_cmp, .colors = { rt_write(fg_outs[i]) },
                     .images = { tex(fg_col), tex(fg_aux), tex(fg_id), tex(fg_blm), tex(fg_db) }, .has_side_effects = true) {
                 draw_push(p, post, 3, 1);
             }
         }
+        if (draw_ui)
+        {
+            nk_ui_render(ui, fg, fg_outs[0]);
+            if (need_shot && ((vui.video && vui.record_ui) || (capture && !headless)))
+                nk_ui_render(ui, fg, fg_outs[1]);
+        }
         fg_execute(fg, NULL);
         frame_end(g);
+
+        if (vui.video)
+            nk_video_ui_capture(&vui, targets[T_SHOT]);
 
         if (capture)
         {
@@ -485,8 +538,12 @@ static int showcase_run(int argc, char **argv, const ShowcaseConfig *cfg,
         }
     }
 
+    nk_video_ui_shutdown(&vui);
+    if (vcli.path && vui.status[0])
+        log_info("%s", vui.status);
     gpu_wait_idle(g);
     free(pixels); free(mg);
+    nk_ui_destroy(ui);
     fg_destroy(fg);
     gpu_destroy(g);
     platform_destroy(win);

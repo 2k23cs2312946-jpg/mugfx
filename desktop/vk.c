@@ -420,6 +420,8 @@ struct Gpu {
     VkDevice                         device;
     VkQueue                          queue;
     uint32_t                         queue_family;
+    VkQueue                          video_encode_queue;
+    uint32_t                         video_encode_family;
     VkPhysicalDeviceMemoryProperties memory;
     VkPipelineCache                  pipeline_cache;
     PipelineFile                     pipeline_file;       /* this device's header; size and hash are the file's as it was loaded */
@@ -432,6 +434,7 @@ struct Gpu {
     double                           ms_per_tick;
     char                             error[512];
     bool                             debug_utils, swapchain_ext, eds3, timestamps, statistics, anisotropy;
+    bool                             video_encode_h264, video_maintenance1;
 
     /* bindless */
     VkDescriptorSetLayout set_layout;
@@ -994,8 +997,9 @@ Gpu *gpu_create(const GpuDesc *desc)
         VkPhysicalDeviceVulkan13Features                 v13;
         VkPhysicalDeviceExtendedDynamicState3FeaturesEXT eds3;
         VkPhysicalDeviceSwapchainMaintenance1FeaturesEXT maint1;
-        uint32_t                                         queue_family, timestamp_bits;
+        uint32_t                                         queue_family, timestamp_bits, video_encode_family;
         bool                                             swapchain_ext, eds3_ext, maint1_ext;
+        bool                                             video_queue_ext, video_encode_ext, video_h264_ext, video_maint1_ext;
         int                                              score;
     } candidate, chosen;
     Gpu                    *g = MU_CALLOC(1, sizeof *g);
@@ -1100,8 +1104,9 @@ Gpu *gpu_create(const GpuDesc *desc)
     for (i = 0; i < device_count; ++i)
     {
         memset(&candidate, 0, sizeof candidate);
-        candidate.device       = devices[i];
-        candidate.queue_family = UINT32_MAX;
+        candidate.device              = devices[i];
+        candidate.queue_family        = UINT32_MAX;
+        candidate.video_encode_family = UINT32_MAX;
         candidate.props        = (VkPhysicalDeviceProperties2){ .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, .pNext = &candidate.props11 };
         candidate.props11      = (VkPhysicalDeviceVulkan11Properties){ .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_PROPERTIES, .pNext = &candidate.props12 };
         candidate.props12      = (VkPhysicalDeviceVulkan12Properties){ .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_PROPERTIES };
@@ -1119,9 +1124,13 @@ Gpu *gpu_create(const GpuDesc *desc)
             vkEnumerateDeviceExtensionProperties(devices[i], NULL, &extension_count, extensions);
             for (j = 0; j < extension_count; ++j)
             {
-                candidate.swapchain_ext |= !strcmp(extensions[j].extensionName, VK_KHR_SWAPCHAIN_EXTENSION_NAME);
-                candidate.eds3_ext      |= !strcmp(extensions[j].extensionName, VK_EXT_EXTENDED_DYNAMIC_STATE_3_EXTENSION_NAME);
-                candidate.maint1_ext    |= !strcmp(extensions[j].extensionName, VK_EXT_SWAPCHAIN_MAINTENANCE_1_EXTENSION_NAME);
+                candidate.swapchain_ext    |= !strcmp(extensions[j].extensionName, VK_KHR_SWAPCHAIN_EXTENSION_NAME);
+                candidate.eds3_ext         |= !strcmp(extensions[j].extensionName, VK_EXT_EXTENDED_DYNAMIC_STATE_3_EXTENSION_NAME);
+                candidate.maint1_ext       |= !strcmp(extensions[j].extensionName, VK_EXT_SWAPCHAIN_MAINTENANCE_1_EXTENSION_NAME);
+                candidate.video_queue_ext  |= !strcmp(extensions[j].extensionName, VK_KHR_VIDEO_QUEUE_EXTENSION_NAME);
+                candidate.video_encode_ext |= !strcmp(extensions[j].extensionName, VK_KHR_VIDEO_ENCODE_QUEUE_EXTENSION_NAME);
+                candidate.video_h264_ext   |= !strcmp(extensions[j].extensionName, VK_KHR_VIDEO_ENCODE_H264_EXTENSION_NAME);
+                candidate.video_maint1_ext |= !strcmp(extensions[j].extensionName, VK_KHR_VIDEO_MAINTENANCE_1_EXTENSION_NAME);
             }
             candidate.maint1 = (VkPhysicalDeviceSwapchainMaintenance1FeaturesEXT){ .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SWAPCHAIN_MAINTENANCE_1_FEATURES_EXT };
             if (candidate.eds3_ext) {
@@ -1140,6 +1149,22 @@ Gpu *gpu_create(const GpuDesc *desc)
                     candidate.queue_family   = j;
                     candidate.timestamp_bits = families[j].timestampValidBits;
                 }
+            if (candidate.video_queue_ext && candidate.video_encode_ext && candidate.video_h264_ext)
+            {
+                VkQueueFamilyProperties2      qf2[16];
+                VkQueueFamilyVideoPropertiesKHR qfv[16];
+                uint32_t                        qf_n = family_count;
+                for (j = 0; j < qf_n; ++j)
+                {
+                    qfv[j] = (VkQueueFamilyVideoPropertiesKHR){ .sType = VK_STRUCTURE_TYPE_QUEUE_FAMILY_VIDEO_PROPERTIES_KHR };
+                    qf2[j] = (VkQueueFamilyProperties2){ .sType = VK_STRUCTURE_TYPE_QUEUE_FAMILY_PROPERTIES_2, .pNext = &qfv[j] };
+                }
+                vkGetPhysicalDeviceQueueFamilyProperties2(devices[i], &qf_n, qf2);
+                for (j = qf_n; j-- > 0;)
+                    if ((qf2[j].queueFamilyProperties.queueFlags & VK_QUEUE_VIDEO_ENCODE_BIT_KHR)
+                        && (qfv[j].videoCodecOperations & VK_VIDEO_CODEC_OPERATION_ENCODE_H264_BIT_KHR))
+                        candidate.video_encode_family = j;
+            }
         }
 
         /* the header's contract: unsupported devices are rejected, by name */
@@ -1172,9 +1197,12 @@ Gpu *gpu_create(const GpuDesc *desc)
         gpu_fatal("no usable Vulkan device%s", rejected[0] ? rejected : " (none enumerated)");
     MU_FREE(extensions);
 
-    g->physical      = chosen.device;
-    g->queue_family  = chosen.queue_family;
-    g->swapchain_ext = chosen.swapchain_ext;
+    g->physical            = chosen.device;
+    g->queue_family        = chosen.queue_family;
+    g->video_encode_family = chosen.video_encode_family;
+    g->video_encode_h264   = chosen.video_queue_ext && chosen.video_encode_ext && chosen.video_h264_ext && chosen.video_encode_family != UINT32_MAX;
+    g->video_maintenance1  = g->video_encode_h264 && chosen.video_maint1_ext;
+    g->swapchain_ext       = chosen.swapchain_ext;
     g->swapchain_maintenance1 = surface_maint1_ext && chosen.maint1_ext && chosen.maint1.swapchainMaintenance1;
     g->anisotropy    = chosen.features.features.samplerAnisotropy;
     g->statistics    = desc->enable_pipeline_stats && chosen.features.features.pipelineStatisticsQuery;
@@ -1278,19 +1306,27 @@ Gpu *gpu_create(const GpuDesc *desc)
                 .textureCompressionASTC_LDR           = have->textureCompressionASTC_LDR,
             },
         };
-        float                   priority   = 1.0f;
-        VkDeviceQueueCreateInfo queue_info = {
-            .sType            = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,
-            .queueFamilyIndex = g->queue_family,
-            .queueCount       = 1,
-            .pQueuePriorities = &priority,
+        float                   priority      = 1.0f;
+        VkDeviceQueueCreateInfo queue_infos[2] = {
+            {
+                .sType            = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,
+                .queueFamilyIndex = g->queue_family,
+                .queueCount       = 1,
+                .pQueuePriorities = &priority,
+            },
+            {
+                .sType            = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,
+                .queueFamilyIndex = g->video_encode_family,
+                .queueCount       = 1,
+                .pQueuePriorities = &priority,
+            },
         };
-        const char        *device_extensions[3];
+        const char        *device_extensions[8];
         VkDeviceCreateInfo info = {
             .sType                   = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,
             .pNext                   = &features,
-            .queueCreateInfoCount    = 1,
-            .pQueueCreateInfos       = &queue_info,
+            .queueCreateInfoCount    = (g->video_encode_h264 && g->video_encode_family != g->queue_family) ? 2u : 1u,
+            .pQueueCreateInfos       = queue_infos,
             .ppEnabledExtensionNames = device_extensions,
         };
 
@@ -1300,9 +1336,19 @@ Gpu *gpu_create(const GpuDesc *desc)
             device_extensions[info.enabledExtensionCount++] = VK_EXT_EXTENDED_DYNAMIC_STATE_3_EXTENSION_NAME;
         if (g->swapchain_maintenance1)
             device_extensions[info.enabledExtensionCount++] = VK_EXT_SWAPCHAIN_MAINTENANCE_1_EXTENSION_NAME;
+        if (g->video_encode_h264)
+        {
+            device_extensions[info.enabledExtensionCount++] = VK_KHR_VIDEO_QUEUE_EXTENSION_NAME;
+            device_extensions[info.enabledExtensionCount++] = VK_KHR_VIDEO_ENCODE_QUEUE_EXTENSION_NAME;
+            device_extensions[info.enabledExtensionCount++] = VK_KHR_VIDEO_ENCODE_H264_EXTENSION_NAME;
+            if (g->video_maintenance1)
+                device_extensions[info.enabledExtensionCount++] = VK_KHR_VIDEO_MAINTENANCE_1_EXTENSION_NAME;
+        }
         VK_CHECK(vkCreateDevice(g->physical, &info, NULL, &g->device));
         volkLoadDevice(g->device);
         vkGetDeviceQueue(g->device, g->queue_family, 0, &g->queue);
+        if (g->video_encode_h264)
+            vkGetDeviceQueue(g->device, g->video_encode_family, 0, &g->video_encode_queue);
     }
 
     /* ---- what the device is --------------------------------------------- */
@@ -1725,6 +1771,36 @@ VkInstance gpu_raw_instance(const Gpu *g)
 VkDevice gpu_raw_device(Gpu *g)
 {
     return g->device;
+}
+
+VkPhysicalDevice gpu_raw_physical_device(const Gpu *g)
+{
+    return g->physical;
+}
+
+VkQueue gpu_raw_queue(const Gpu *g)
+{
+    return g->queue;
+}
+
+uint32_t gpu_raw_queue_family(const Gpu *g)
+{
+    return g->queue_family;
+}
+
+bool gpu_has_video_encode_h264(const Gpu *g)
+{
+    return g->video_encode_h264;
+}
+
+uint32_t gpu_video_encode_queue_family(const Gpu *g)
+{
+    return g->video_encode_h264 ? g->video_encode_family : UINT32_MAX;
+}
+
+VkQueue gpu_video_encode_queue(const Gpu *g)
+{
+    return g->video_encode_queue;
 }
 
 const char *gpu_error(const Gpu *g)
@@ -3941,6 +4017,11 @@ GpuCmd *gpu_cmd_begin(Gpu *g)
         .open = true,
     };
     return &g->explicit_cmd;
+}
+
+VkCommandBuffer gpu_cmd_raw(GpuCmd *cmd)
+{
+    return cmd->cmd;
 }
 
 void gpu_cmd_barrier(GpuCmd *cmd, const VkDependencyInfo *dep)

@@ -45,11 +45,17 @@
 #include <stdio.h>
 #include <stdlib.h>
 
+#include <string.h>
+
+enum { PLATFORM_MAX_TEXT_CHARS = 64 };
+
 struct Platform {
     GLFWwindow  *window;
     uint64_t     now;           /* one clock reading per poll: every event of that poll carries it */
     int          width, height; /* the window in pixels, as of the last poll */
     MuInputState input;
+    uint32_t     chars[PLATFORM_MAX_TEXT_CHARS];
+    uint32_t     char_count;
 };
 
 /* MuKey -> GLFW key token. Both name a key by where it sits on a US keyboard. */
@@ -122,6 +128,14 @@ static void on_scroll(GLFWwindow *window, double x, double y)
     mu_input_wheel_add(&p->input, -(float)x, (float)y);
 }
 
+static void on_char(GLFWwindow *window, unsigned int codepoint)
+{
+    Platform *p = glfwGetWindowUserPointer(window);
+
+    if (p->char_count < PLATFORM_MAX_TEXT_CHARS)
+        p->chars[p->char_count++] = (uint32_t)codepoint;
+}
+
 /* ---- platform.h ------------------------------------------------------------------- */
 
 Platform *platform_create(const PlatformDesc *desc)
@@ -153,6 +167,7 @@ Platform *platform_create(const PlatformDesc *desc)
     glfwSetKeyCallback(p->window, on_key);
     glfwSetMouseButtonCallback(p->window, on_mouse_button);
     glfwSetScrollCallback(p->window, on_scroll);
+    glfwSetCharCallback(p->window, on_char);
     /* where the cursor already is does not count as a movement */
     glfwGetCursorPos(p->window, &x, &y);
     mu_input_mouse_warp(&p->input, (float)x, (float)y);
@@ -173,6 +188,7 @@ bool platform_poll(Platform *p)
     int    width = p->width, height = p->height;
 
     p->now = mu_clock_ns();
+    p->char_count = 0;
     glfwPollEvents();
     glfwGetFramebufferSize(p->window, &p->width, &p->height);
     /* A Wayland compositor can answer a frame with the size it now has for the
@@ -197,6 +213,15 @@ bool platform_poll(Platform *p)
 MuInputState *platform_input(Platform *p)
 {
     return &p->input;
+}
+
+uint32_t platform_text_input(Platform *p, uint32_t *codepoints, uint32_t max_count)
+{
+    uint32_t n = p->char_count < max_count ? p->char_count : max_count;
+
+    if (n > 0)
+        memcpy(codepoints, p->chars, n * sizeof(uint32_t));
+    return n;
 }
 
 void platform_size(Platform *p, uint32_t *width, uint32_t *height)

@@ -51,6 +51,8 @@
 
 #include "platform.h"
 #include "fg.h"
+#include "nk_ui.h"
+#include "video.h"
 
 #define STB_IMAGE_WRITE_IMPLEMENTATION
 #include "external/glfw/deps/stb_image_write.h"
@@ -375,14 +377,20 @@ int main(int argc, char **argv)
     uint32_t      frame = 0, i, j, b, scene_total, shadow_total, output_count, source_width, source_height;
     uint32_t      window_width, window_height, bloom_levels = 0;
     bool          ink_on = true, bloom_on = true, hatch_on = true, paper_on = true, paused = false, capture, visible, clear, known, failed;
+    VideoCli      vcli = video_cli_defaults();
+    NkUi         *ui = NULL;
+    NkVideoUi     vui;
 
     /* ---- options ----------------------------------------------------------- */
     /* every option takes one value; anything else gets the usage line */
     for (i = 1; i < (uint32_t)argc; i += 2)
     {
+        int cli_i = (int)i;
         known = i + 1 < (uint32_t)argc && !strcmp(argv[i], "--shot");
         if (known)
             shot_path = argv[i + 1];
+        if (!known && video_cli_parse(&vcli, argc, argv, &cli_i))
+            known = true;
         for (j = 0; j < MU_ARRAY_COUNT(int_options) && i + 1 < (uint32_t)argc; ++j)
             if (!strcmp(argv[i], int_options[j].flag))
             {
@@ -392,13 +400,18 @@ int main(int argc, char **argv)
         if (!known)
         {
             fprintf(stderr, "usage: %s [--shot out.png] [--width N] [--height N] [--msaa 1|2|4|8] [--frames N]\n"
-                            "       [--orbit DEGREES] [--elevation DEGREES] [--seconds N] [--validate 0|1] [--stats 0|1]\n", argv[0]);
+                            "       [--orbit DEGREES] [--elevation DEGREES] [--seconds N] [--validate 0|1] [--stats 0|1]\n"
+                            "       %s\n", argv[0], video_cli_usage());
             return 2;
         }
     }
     msaa = msaa >= 8 ? 8 : msaa >= 4 ? 4 : msaa >= 2 ? 2 : 1; /* a sample count is a power of two */
     /* a file to write means no window, and at least one frame to put in it */
-    frame_limit = frame_limit ? frame_limit : shot_path ? 8 : INT32_MAX;
+    bool headless = shot_path != NULL || vcli.path != NULL;
+    if (vcli.path)
+        frame_limit = (int)video_cli_frame_limit(&vcli, (uint32_t)frame_limit);
+    else
+        frame_limit = frame_limit ? frame_limit : shot_path ? 8 : INT32_MAX;
 
     /* ---- gpu, and a window unless we render to a file ------------------------ */
     g = gpu_create(&(GpuDesc){
@@ -419,17 +432,17 @@ int main(int argc, char **argv)
         gpu_destroy(g);
         return 1;
     }
-    /* With --shot the platform is headless: no display, and nothing is ever pressed. The loop below is the same. */
-    platform = platform_create(&(PlatformDesc){ .title = "mu toon", .width = (uint32_t)width, .height = (uint32_t)height, .headless = shot_path != NULL });
+    /* With --shot / --video the platform is headless: no display, and nothing is ever pressed. The loop below is the same. */
+    platform = platform_create(&(PlatformDesc){ .title = "mu toon", .width = (uint32_t)width, .height = (uint32_t)height, .headless = headless });
     input    = platform_input(platform);
     /* the one setup step that reports instead of exiting: a device may refuse to present to a window system */
-    if (!shot_path && !gpu_set_surface(g, platform_create_surface(platform, gpu_raw_instance(g))))
+    if (!headless && !gpu_set_surface(g, platform_create_surface(platform, gpu_raw_instance(g))))
     {
         log_fatal("no window (%s). To render without one: %s --shot out.png", gpu_error(g), argv[0]);
         return 1;
     }
     info = gpu_info(g);
-    log_info("%s, %ux%u, %dx MSAA, %s", info.name, info.width, info.height, msaa, shot_path ? "headless" : "window");
+    log_info("%s, %ux%u, %dx MSAA, %s", info.name, info.width, info.height, msaa, headless ? "headless" : "window");
 
     /* ---- materials: sRGB swatches to linear light ---------------------------- */
     memcpy(materials, MATERIALS, sizeof materials);
@@ -759,6 +772,23 @@ int main(int argc, char **argv)
         dispatch_push(p, compute, PAPER_SIZE / 8, PAPER_SIZE / 8, 1);
     fg_execute(fg, NULL);
 
+    ui = nk_ui_create(g, platform);
+    nk_video_ui_init_from_cli(&vui, "toon.mp4", &vcli);
+    if (vcli.path)
+    {
+        vui.visible = vcli.include_ui;
+        if (!nk_video_ui_toggle(&vui, g))
+        {
+            log_error("video start failed: %s", vui.status);
+            nk_ui_destroy(ui);
+            fg_destroy(fg);
+            gpu_destroy(g);
+            platform_destroy(platform);
+            return 1;
+        }
+        log_info("recording %s (%u frames @ %d fps, %s)", vcli.path, (uint32_t)frame_limit, vui.fps, video_backend_name(vui.video));
+    }
+
     /* ---- frames ------------------------------------------------------------ */
     seconds   = (float)start_seconds;
     orbit     = mu_radians((float)orbit_degrees);
@@ -767,22 +797,43 @@ int main(int argc, char **argv)
     while (frame < (uint32_t)frame_limit && platform_poll(platform))
     {
         /* -- input: platform_poll() put what happened since the last frame into `input` -- */
-        /* a file render advances exactly one 60 Hz step per frame, so it is repeatable */
-        dt         = shot_path ? 1.0f / 60.0f : input->dt;
-        ink_on    ^= mu_input_key_pressed(input, MU_KEY_O);
-        bloom_on  ^= mu_input_key_pressed(input, MU_KEY_B);
-        hatch_on  ^= mu_input_key_pressed(input, MU_KEY_H);
-        paper_on  ^= mu_input_key_pressed(input, MU_KEY_P);
-        paused    ^= mu_input_key_pressed(input, MU_KEY_SPACE);
+        /* a file render advances at fixed 1/fps per frame, so it is repeatable */
+        bool ui_mouse = !headless && nk_ui_wants_mouse(ui);
+        bool ui_kbd   = !headless && nk_ui_wants_keyboard(ui);
+        if (!headless)
+        {
+            if (mu_input_key_pressed(input, MU_KEY_F1))
+                vui.visible = !vui.visible;
+            if (mu_input_key_pressed(input, MU_KEY_F9))
+                nk_video_ui_toggle(&vui, g);
+        }
+        dt         = (headless || (vui.video && vui.fixed_dt)) ? (1.0f / (float)vui.fps) : input->dt;
+        if (!ui_kbd)
+        {
+            ink_on    ^= mu_input_key_pressed(input, MU_KEY_O);
+            bloom_on  ^= mu_input_key_pressed(input, MU_KEY_B);
+            hatch_on  ^= mu_input_key_pressed(input, MU_KEY_H);
+            paper_on  ^= mu_input_key_pressed(input, MU_KEY_P);
+            paused    ^= mu_input_key_pressed(input, MU_KEY_SPACE);
+        }
         dt         = paused ? 0.0f : dt;
         seconds   += dt;
-        orbit     += (float)mu_input_mouse_down(input, MU_MOUSE_LEFT) * input->mouse_dx * -0.006f
-                     + ((float)mu_input_key_down(input, MU_KEY_RIGHT) - (float)mu_input_key_down(input, MU_KEY_LEFT)) * input->dt * 0.9f + dt * 0.035f;
-        elevation  = mu_clamp(elevation + (float)mu_input_mouse_down(input, MU_MOUSE_LEFT) * input->mouse_dy * 0.004f
-                                  + ((float)mu_input_key_down(input, MU_KEY_UP) - (float)mu_input_key_down(input, MU_KEY_DOWN)) * input->dt * 0.6f, 0.04f, 1.2f);
-        capture    = mu_input_key_pressed(input, MU_KEY_F2) || (shot_path && frame + 1 == (uint32_t)frame_limit);
+        float drag_dx = ui_mouse ? 0.0f : (float)mu_input_mouse_down(input, MU_MOUSE_LEFT) * input->mouse_dx;
+        float drag_dy = ui_mouse ? 0.0f : (float)mu_input_mouse_down(input, MU_MOUSE_LEFT) * input->mouse_dy;
+        float key_x   = ui_kbd ? 0.0f : ((float)mu_input_key_down(input, MU_KEY_RIGHT) - (float)mu_input_key_down(input, MU_KEY_LEFT));
+        float key_y   = ui_kbd ? 0.0f : ((float)mu_input_key_down(input, MU_KEY_UP) - (float)mu_input_key_down(input, MU_KEY_DOWN));
+        orbit     += drag_dx * -0.006f + key_x * input->dt * 0.9f + dt * 0.035f;
+        elevation  = mu_clamp(elevation + drag_dy * 0.004f + key_y * input->dt * 0.6f, 0.04f, 1.2f);
+        capture    = (!ui_kbd && mu_input_key_pressed(input, MU_KEY_F2)) || (shot_path && frame + 1 == (uint32_t)frame_limit);
         if (mu_input_key_pressed(input, MU_KEY_ESCAPE))
             break;
+
+        bool draw_ui = vui.visible && (!headless || vcli.include_ui);
+        if (draw_ui)
+        {
+            nk_ui_begin(ui, dt);
+            nk_video_ui_window(ui, g, &vui);
+        }
 
         /* a Wayland window is as large as the frames it is shown: the backend is told what size the window asks for */
         platform_size(platform, &window_width, &window_height);
@@ -1024,22 +1075,33 @@ int main(int argc, char **argv)
         post.bloom_map = image_sub_sampled_id(g, SUB(bloom));
         post.paper_map = image_sampled_id(g, paper);
         post.dof_map   = image_sampled_id(g, dof_blur);
+        bool need_shot = capture || (vui.video != NULL);
         outputs[0]     = frame_image(g);
         outputs[1]     = targets[TARGET_SHOT];
-        output_count   = 1 + capture;
+        output_count   = 1u + (uint32_t)need_shot;
+        FgImage fg_outs[2] = { FG_IMAGE_NIL, FG_IMAGE_NIL };
         for (i = 0; i < output_count; ++i) {
-            FgImage fg_out = (i == 0) ? fg_swapchain(fg, outputs[0])
-                                      : fg_import_ex(fg, outputs[1], VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, false);
+            fg_outs[i] = (i == 0) ? fg_swapchain(fg, outputs[0])
+                                  : fg_import_ex(fg, outputs[1], VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, false);
             FG_PASS(fg, p, .name = "composite", .pipe = pipe_composite,
-                    .colors = { rt_write(fg_out) },
+                    .colors = { rt_write(fg_outs[i]) },
                     .images = { tex(fg_col), tex(fg_aux), tex(fg_ids), tex(fg_bloom), tex(fg_paper), tex(fg_dof_blur) },
                     .has_side_effects = true) {
                 pass_note(p, (PassNote){ .samples = 13 });
                 draw_push(p, post, 3, 1);
             }
         }
+        if (draw_ui)
+        {
+            nk_ui_render(ui, fg, fg_outs[0]);
+            if (need_shot && ((vui.video && vui.record_ui) || (capture && !headless)))
+                nk_ui_render(ui, fg, fg_outs[1]);
+        }
         fg_execute(fg, NULL);
         frame_end(g);
+
+        if (vui.video)
+            nk_video_ui_capture(&vui, targets[TARGET_SHOT]);
 
         /* the frame is on its way to the screen; the copy for the file is its own small submit */
         if (capture)
@@ -1055,6 +1117,9 @@ int main(int argc, char **argv)
     }
 
     /* ---- done -------------------------------------------------------------- */
+    nk_video_ui_shutdown(&vui);
+    if (vcli.path && vui.status[0])
+        log_info("%s", vui.status);
     gpu_wait_idle(g);
     if (print_stats)
         gpu_dump_stats(g, NULL);
@@ -1063,6 +1128,7 @@ int main(int argc, char **argv)
     if (failed)
         log_error("the backend reported: %s", gpu_error(g));
     free(pixels);
+    nk_ui_destroy(ui);
     fg_destroy(fg);
     gpu_destroy(g); /* takes every image, buffer, sampler, pipe and the surface with it */
     platform_destroy(platform);
