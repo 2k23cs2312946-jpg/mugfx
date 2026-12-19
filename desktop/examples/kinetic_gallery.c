@@ -162,31 +162,31 @@ int main(int argc, char **argv)
 
     KinObj objs[32];
     uint32_t n = 0;
-    /* Museum terrazzo floor + colonnade arches */
+    /* Museum terrazzo floor + semicircular back colonnade arches (unobstructed view) */
     objs[n++] = (KinObj){ M_FLOOR, {0,0,0}, {0,0,0}, {1,1,1}, {0.16f,0.17f,0.20f}, {0.06f,0.07f,0.10f}, 0, 0.18f, 0, 0, 0, true };
     for (int k = 0; k < 4; ++k) {
-        float ang = (float)k * (MU_PI * 0.5f) + MU_PI * 0.25f;
-        objs[n++] = (KinObj){ M_ARCH, { 6.2f * sinf(ang), 0.0f, 6.2f * cosf(ang) }, {0, ang, 0}, {1,1,1},
+        float ang = -1.25f + (float)k * 0.833f;
+        objs[n++] = (KinObj){ M_ARCH, { 7.8f * sinf(ang), 0.0f, -7.8f * cosf(ang) }, {0, -ang, 0}, {1,1,1},
                               {0.76f,0.74f,0.70f}, {0.26f,0.27f,0.32f}, 1, 0.45f, 0, 0, 0, false };
     }
 
     /* 4 Pedestals + Kinetic Mathematical Sculptures */
     /* Centerpiece: Dichroic Trefoil Knot + Rotating Brass Gimbal Rings */
-    objs[n++] = (KinObj){ M_PLINTH_CYL, {0,0,0}, {0,0,0}, {1.2f,1.0f,1.2f}, {0.82f,0.80f,0.76f}, {0.28f,0.30f,0.34f}, 1, 0.28f, 0, 0, 0, false };
-    objs[n++] = (KinObj){ M_TREFOIL,    {0, 2.35f, 0}, {0.4f,0,0}, {1.15f,1.15f,1.15f}, {0.2f,0.2f,0.3f}, {0.8f,0.8f,0.9f}, 2, 0.12f, 460.0f, 0.55f, 0.22f, false };
-    objs[n++] = (KinObj){ M_RING,       {0, 2.35f, 0}, {0.35f,0,0}, {1.25f,1.25f,1.25f}, {0.92f,0.74f,0.38f}, {0.4f,0.3f,0.1f}, 3, 0.14f, 0, -0.45f, 0.35f, false };
+    objs[n++] = (KinObj){ M_PLINTH_CYL, {0,0,-1.4f}, {0,0,0}, {1.2f,1.0f,1.2f}, {0.82f,0.80f,0.76f}, {0.28f,0.30f,0.34f}, 1, 0.28f, 0, 0, 0, false };
+    objs[n++] = (KinObj){ M_TREFOIL,    {0, 2.35f, -1.4f}, {0.4f,0,0}, {1.15f,1.15f,1.15f}, {0.2f,0.2f,0.3f}, {0.8f,0.8f,0.9f}, 2, 0.12f, 460.0f, 0.55f, 0.22f, false };
+    objs[n++] = (KinObj){ M_RING,       {0, 2.35f, -1.4f}, {0.35f,0,0}, {1.25f,1.25f,1.25f}, {0.92f,0.74f,0.38f}, {0.4f,0.3f,0.1f}, 3, 0.14f, 0, -0.45f, 0.35f, false };
 
     /* West Plinth: Mobius Strip */
-    objs[n++] = (KinObj){ M_PLINTH_SQ, {-2.9f, 0.52f, -1.2f}, {0,0,0}, {1,1,1}, {0.82f,0.80f,0.76f}, {0.28f,0.30f,0.34f}, 1, 0.30f, 0, 0, 0, false };
-    objs[n++] = (KinObj){ M_MOBIUS,    {-2.9f, 2.25f, -1.2f}, {0.45f,0.3f,0.2f}, {0.95f,0.95f,0.95f}, {0.2f,0.2f,0.3f}, {0.8f,0.8f,0.9f}, 2, 0.14f, 540.0f, 0.42f, 0.18f, true };
+    objs[n++] = (KinObj){ M_PLINTH_SQ, {-3.1f, 0.52f, -0.5f}, {0,0,0}, {1,1,1}, {0.82f,0.80f,0.76f}, {0.28f,0.30f,0.34f}, 1, 0.30f, 0, 0, 0, false };
+    objs[n++] = (KinObj){ M_MOBIUS,    {-3.1f, 2.25f, -0.5f}, {0.45f,0.3f,0.2f}, {0.95f,0.95f,0.95f}, {0.2f,0.2f,0.3f}, {0.8f,0.8f,0.9f}, 2, 0.14f, 540.0f, 0.42f, 0.18f, true };
 
     /* East Plinth: Klein Bottle */
-    objs[n++] = (KinObj){ M_PLINTH_SQ, { 2.9f, 0.52f, -1.2f}, {0,0,0}, {1,1,1}, {0.82f,0.80f,0.76f}, {0.28f,0.30f,0.34f}, 1, 0.30f, 0, 0, 0, false };
-    objs[n++] = (KinObj){ M_KLEIN,     { 2.9f, 2.15f, -1.2f}, {0.25f,0.0f,0.18f}, {1.0f,1.0f,1.0f}, {0.2f,0.2f,0.3f}, {0.8f,0.8f,0.9f}, 2, 0.10f, 360.0f, -0.38f, 0.12f, true };
+    objs[n++] = (KinObj){ M_PLINTH_SQ, { 3.1f, 0.52f, -0.5f}, {0,0,0}, {1,1,1}, {0.82f,0.80f,0.76f}, {0.28f,0.30f,0.34f}, 1, 0.30f, 0, 0, 0, false };
+    objs[n++] = (KinObj){ M_KLEIN,     { 3.1f, 2.15f, -0.5f}, {0.25f,0.0f,0.18f}, {1.0f,1.0f,1.0f}, {0.2f,0.2f,0.3f}, {0.8f,0.8f,0.9f}, 2, 0.10f, 360.0f, -0.38f, 0.12f, true };
 
     /* Front Pedestal: Helical Brass + Iridescent Spring */
-    objs[n++] = (KinObj){ M_PLINTH_CYL, { 0.0f, 0.0f, 3.0f}, {0,0,0}, {0.85f,0.82f,0.85f}, {0.82f,0.80f,0.76f}, {0.28f,0.30f,0.34f}, 1, 0.28f, 0, 0, 0, false };
-    objs[n++] = (KinObj){ M_SPRING,     { 0.0f, 1.32f, 3.0f}, {0,0,0}, {0.88f,0.88f,0.88f}, {0.2f,0.2f,0.3f}, {0.8f,0.8f,0.9f}, 2, 0.14f, 620.0f, 0.75f, 0.0f, false };
+    objs[n++] = (KinObj){ M_PLINTH_CYL, { 0.0f, 0.0f, 2.4f}, {0,0,0}, {0.85f,0.82f,0.85f}, {0.82f,0.80f,0.76f}, {0.28f,0.30f,0.34f}, 1, 0.28f, 0, 0, 0, false };
+    objs[n++] = (KinObj){ M_SPRING,     { 0.0f, 1.25f, 2.4f}, {0,0,0}, {0.72f,0.72f,0.72f}, {0.2f,0.2f,0.3f}, {0.8f,0.8f,0.9f}, 2, 0.14f, 620.0f, 0.75f, 0.0f, false };
 
     typedef struct { Range v, idx; uint32_t count; } MeshGpu;
     MeshGpu *mg = (MeshGpu *)calloc(M_COUNT, sizeof(MeshGpu));
@@ -264,7 +264,7 @@ int main(int argc, char **argv)
     }
 
     uint8_t *pixels = NULL;
-    float orbit = 0.34f, elev = 0.24f, dist = 9.4f, t_sec = 0.0f;
+    float orbit = 0.26f, elev = 0.28f, dist = 11.2f, t_sec = 0.0f;
     bool paused = false;
 
     for (int f = 0; f < frame_limit && platform_poll(win); ++f)

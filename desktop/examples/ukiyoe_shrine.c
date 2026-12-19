@@ -189,7 +189,7 @@ int main(int argc, char **argv)
     objs[n++] = (UkiObj){ M_BEAM,       { 0.0f,  3.22f,-0.9f}, {0,0,0}, {0.92f,0.72f,0.82f},{0.82f,0.19f,0.13f}, {0.34f,0.07f,0.05f}, 4, 1.0f, 0.98f, false };
 
     /* Arched shrine bridge & stepping stones across pond */
-    objs[n++] = (UkiObj){ M_BRIDGE, { 0.0f, -0.18f, 3.6f}, {0, 1.5708f, 0}, {1.0f,1.0f,1.0f}, {0.66f,0.20f,0.14f}, {0.26f,0.08f,0.06f}, 4, 0.95f, 0.95f, false };
+    objs[n++] = (UkiObj){ M_BRIDGE, { 0.0f, -0.18f, 3.3f}, {0, 1.5708f, 0}, {0.82f,0.82f,0.82f}, {0.66f,0.20f,0.14f}, {0.26f,0.08f,0.06f}, 4, 0.95f, 0.95f, false };
     objs[n++] = (UkiObj){ M_STEP,   { 0.0f, -0.05f, 1.3f}, {0, 0.2f, 0},    {1.0f,1.0f,1.0f}, {0.58f,0.56f,0.50f}, {0.25f,0.25f,0.22f}, 0, 0.8f, 0.9f, false };
     objs[n++] = (UkiObj){ M_STEP,   {-0.35f,-0.05f, 0.6f}, {0,-0.3f, 0},    {0.92f,1.0f,0.92f},{0.56f,0.54f,0.48f}, {0.24f,0.24f,0.22f}, 0, 0.8f, 0.9f, false };
 
@@ -293,7 +293,7 @@ int main(int argc, char **argv)
     }
 
     uint8_t *pixels = NULL;
-    float orbit = 0.28f, elev = 0.22f, dist = 11.2f, t_sec = 0.0f;
+    float orbit = 0.42f, elev = 0.25f, dist = 12.0f, t_sec = 0.0f;
     bool paused = false;
 
     for (int f = 0; f < frame_limit && platform_poll(win); ++f)

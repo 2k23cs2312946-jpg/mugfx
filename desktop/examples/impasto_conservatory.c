@@ -150,7 +150,7 @@ int main(int argc, char **argv)
     };
     mu_shape shapes[M_COUNT];
     shapes[M_FLOOR]     = mu_shape_disk(18.0f, 48, 8);
-    shapes[M_ARCH]      = mu_shape_arch(6.2f, 6.2f, 0.28f, 0.32f, 24);
+    shapes[M_ARCH]      = mu_shape_arch(8.4f, 7.2f, 0.28f, 0.30f, 24);
     shapes[M_BASIN_RIM] = mu_shape_rounded_cylinder(2.1f, 0.45f, 0.12f, 36, 3);
     shapes[M_WATER]     = mu_shape_disk(1.88f, 32, 6);
     shapes[M_POT]       = mu_shape_rounded_cylinder(0.68f, 0.85f, 0.08f, 20, 2);
@@ -175,12 +175,11 @@ int main(int argc, char **argv)
     /* Sunlit terracotta greenhouse floor */
     objs[n++] = (ImpObj){ M_FLOOR, {0,0,0}, {0,0,0}, {1,1,1}, {0.72f,0.44f,0.32f}, {0.34f,0.22f,0.26f}, 4, 0.15f, 0.0f, 1.0f, true, false };
 
-    /* Ironwork & limestone conservatory vaulted rib arches */
-    float az[3] = { -3.2f, 0.0f, 3.2f };
-    for (int k = 0; k < 3; ++k) {
-        objs[n++] = (ImpObj){ M_ARCH, { 0.0f, 0.0f, az[k] }, {0,0,0}, {1,1,1}, {0.20f,0.32f,0.28f}, {0.09f,0.14f,0.16f}, 0, 0.45f, 0, 0.95f, false, false };
+    /* Ironwork & limestone conservatory vaulted nave arches framing planters without clipping */
+    float az[4] = { -4.4f, -1.5f, 1.5f, 4.4f };
+    for (int k = 0; k < 4; ++k) {
+        objs[n++] = (ImpObj){ M_ARCH, { 0.0f, 0.0f, az[k] }, {0,0,0}, {1,1,1}, {0.20f,0.34f,0.30f}, {0.09f,0.14f,0.16f}, 0, 0.45f, 0, 0.95f, false, false };
     }
-    objs[n++] = (ImpObj){ M_ARCH, { 0.0f, 0.0f, 0.0f }, {0, 1.5708f, 0}, {1.05f,1.0f,1.0f}, {0.22f,0.34f,0.30f}, {0.10f,0.15f,0.17f}, 0, 0.45f, 0, 0.95f, false, false };
 
     /* Central tiered stone fountain + azure pool + animated drops */
     objs[n++] = (ImpObj){ M_BASIN_RIM, {0,0.0f,0},  {0,0,0}, {1.0f,1.0f,1.0f},  {0.82f,0.79f,0.72f}, {0.38f,0.39f,0.44f}, 0, 0.2f, 0, 0.95f, false, false };
@@ -288,7 +287,7 @@ int main(int argc, char **argv)
     }
 
     uint8_t *pixels = NULL;
-    float orbit = 0.48f, elev = 0.24f, dist = 10.6f, t_sec = 0.0f;
+    float orbit = 0.42f, elev = 0.22f, dist = 12.2f, t_sec = 0.0f;
     bool paused = false;
 
     for (int f = 0; f < frame_limit && platform_poll(win); ++f)

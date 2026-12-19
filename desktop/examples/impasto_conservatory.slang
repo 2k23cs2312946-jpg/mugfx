@@ -305,7 +305,7 @@ float4 fs_composite(ScreenVaryings i, uniform PostPush push) : SV_Target0
     for (int y = -3; y <= 3; ++y) {
         for (int x = -3; x <= 3; ++x) {
             float2 off = float2((float)x, (float)y);
-            float3 tap = col_m.SampleLevel(s, i.uv + off * px * (rad / 3.0), 0.0).rgb;
+            float3 tap = col_m.SampleLevel(s, i.uv + off * px * (rad * 0.65), 0.0).rgb;
             float  w   = mu_kuwahara_aniso_weight(off, tangent, aniso, 1.8);
             if (x >= 0 && y >= 0) s0 = mu_kuwahara_sector_add(s0, tap, w);
             if (x <= 0 && y >= 0) s1 = mu_kuwahara_sector_add(s1, tap, w);

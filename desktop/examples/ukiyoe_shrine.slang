@@ -260,12 +260,12 @@ SceneTargets fs_sky(ScreenVaryings i, uniform SkyPush push)
     float fuji_x = az * 1.45;
     float fuji_h = max(0.0, 0.24 * exp(-fuji_x * fuji_x * 4.2) - 0.02);
     float foot_h = 0.055 + 0.022 * sin(az * 4.0 + 0.5) + 0.012 * cos(az * 9.0);
-    if (dir.y > 0.0 && dir.y < fuji_h) {
+    if (dir.y > -0.10 && dir.y < fuji_h) {
         float snow = smoothstep(fuji_h - 0.065, fuji_h - 0.025, dir.y + 0.01 * sin(az * 24.0));
         float3 mtn = (mode == 1u) ? float3(0.32, 0.32, 0.33) : lerp(float3(0.14, 0.20, 0.36), push.horizon.rgb, 0.35);
         float3 cap = (mode == 1u) ? float3(0.94, 0.91, 0.84) : float3(0.95, 0.93, 0.90);
         sky = lerp(mtn, cap, snow);
-    } else if (dir.y > -0.02 && dir.y < foot_h) {
+    } else if (dir.y > -0.10 && dir.y < foot_h) {
         float3 ridge = (mode == 1u) ? float3(0.45, 0.44, 0.42) : lerp(push.horizon.rgb, float3(0.18, 0.24, 0.36), 0.45);
         sky = ridge;
     }

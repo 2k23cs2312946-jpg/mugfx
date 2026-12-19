@@ -232,16 +232,20 @@ SceneTargets fs_sky(ScreenVaryings i, uniform SkyPush push)
     float3 sky = lerp(push.horizon.rgb, push.mid_sky.rgb, smoothstep(0.0, 0.28, h));
     sky = lerp(sky, push.zenith.rgb, smoothstep(0.24, 0.85, h));
 
-    /* Volumetric-style Ghibli painted cumulus banks projected onto cloud plane */
+    /* Multi-bank Ghibli painted cumulus castles + stratus + cirrus across horizon */
     float sky_y = max(dir.y, 0.04);
-    float2 cloud_p = dir.xz / (sky_y * 3.2 + 0.35);
-    float cumulus = mu_cloud_cumulus(cloud_p * 0.42 + float2(t * 0.015, 0.0), t * 0.12, 1.8, 11u);
-    float cirrus  = mu_cloud_cirrus(cloud_p * 0.30, t * 0.08, 1.6, 0.9, 0.3, 29u);
-    float horizon_fade = smoothstep(0.02, 0.22, dir.y);
-    float puff = smoothstep(0.16, 0.58, cumulus + cirrus * 0.35) * horizon_fade;
-    float3 cl_shad = lerp(push.mid_sky.rgb, push.horizon.rgb, 0.45) * 0.78;
-    float3 cl_col  = lerp(cl_shad, push.cloud_tint.rgb, smoothstep(0.22, 0.72, cumulus + dir.y * 0.4));
-    sky = lerp(sky, cl_col, puff * 0.92);
+    float2 cloud_p = dir.xz / (sky_y * 2.2 + 0.28);
+    float c1 = mu_cloud_cumulus((cloud_p - float2(-0.45, -1.05)) * 0.65, t * 0.15, 2.2, 11u);
+    float c2 = mu_cloud_cumulus((cloud_p - float2( 0.55, -1.15)) * 0.70, t * 0.12, 2.0, 23u);
+    float c3 = mu_cloud_cumulus((cloud_p - float2( 0.05, -1.45)) * 0.55, t * 0.10, 1.8, 37u);
+    float stratus = mu_cloud_stratus(cloud_p * 0.45, t * 0.18, 2.1, 17u);
+    float cirrus  = mu_cloud_cirrus(cloud_p * 0.28, t * 0.08, 1.6, 0.9, 0.3, 29u);
+    float horizon_fade = smoothstep(0.03, 0.20, dir.y);
+    float raw_cloud = max(max(c1, c2), c3) * 1.35 + stratus * 0.45 + cirrus * 0.25;
+    float puff = smoothstep(0.14, 0.48, raw_cloud) * horizon_fade;
+    float3 cl_shad = lerp(push.mid_sky.rgb, push.horizon.rgb, 0.35) * 0.74;
+    float3 cl_col  = lerp(cl_shad, push.cloud_tint.rgb, smoothstep(0.18, 0.62, raw_cloud + dir.y * 0.35));
+    sky = lerp(sky, cl_col, puff * 0.95);
 
     /* Distant atmospheric mountain silhouettes along horizon */
     float az = atan2(dir.x, dir.z);
