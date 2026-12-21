@@ -383,6 +383,24 @@ void mui_style_resolve(MuiCtx *ui) {
             ui->style_idx[s] = idx;
             ui->flags[s] |= MUI_FLAG_DIRTY_PAINT;
             ui->dirty[2]++;
+            if (idx && idx != 0xFFFF) {
+                const MuiStyle *ns = &ui->style_pool[idx - 1];
+                bool pad_chg = false;
+                if (prev && prev != 0xFFFF) {
+                    const MuiStyle *os = &ui->style_pool[prev - 1];
+                    pad_chg = (os->border_width != ns->border_width ||
+                               os->padding[0] != ns->padding[0] ||
+                               os->padding[1] != ns->padding[1] ||
+                               os->padding[2] != ns->padding[2] ||
+                               os->padding[3] != ns->padding[3]);
+                } else {
+                    pad_chg = (ns->border_width > 0.0f ||
+                               ns->padding[0] > 0.0f || ns->padding[1] > 0.0f ||
+                               ns->padding[2] > 0.0f || ns->padding[3] > 0.0f);
+                }
+                if (pad_chg)
+                    mui_dirty(ui, s, MUI_DIRTY_LAYOUT);
+            }
             /* implicit transition on state-driven changes (prev/idx are
              * 1-based hash slots; 0 = unset, nothing to animate from) */
             if (prev && prev != 0xFFFF && idx && ui->trans_mask[s])

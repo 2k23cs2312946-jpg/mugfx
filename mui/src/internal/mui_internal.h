@@ -211,6 +211,27 @@ static inline void *mui_data(MuiCtx *ui, uint32_t slot) {
     return ui->data_pool + (size_t)slot * MUI_DATA_STRIDE;
 }
 
+/* Effective edge inset (dp): max(layout.padding, resolved style.padding)
+ * plus border_width, with a small breathing-room floor on leaf text nodes
+ * that draw a background, gradient, or border so text never kisses edges. */
+static inline float mui_node_pad(const MuiCtx *ui, uint32_t s, int side) {
+    float p = ui->layout[s].padding[side];
+    uint16_t sidx = ui->style_idx[s];
+    if (sidx && sidx != 0xFFFF) {
+        const MuiStyle *st = &ui->style_pool[sidx - 1];
+        if (st->padding[side] > p) p = st->padding[side];
+        bool is_leaf_text = (ui->text_len[s] > 0 && !ui->first_child[s]);
+        bool has_surface = (st->bg.a != 0 || st->border_width > 0.0f ||
+                            st->gradient.kind != MUI_GRAD_NONE);
+        if (is_leaf_text && has_surface) {
+            float min_p = (side == 1 || side == 3) ? 4.0f : 2.0f;
+            if (p < min_p) p = min_p;
+        }
+        if (st->border_width > 0.0f) p += st->border_width;
+    }
+    return p;
+}
+
 /* Subsystem shutdown, called from mui_destroy before pools are freed. */
 void mui_render_shutdown(MuiCtx *ui);
 void mui_text_shutdown(MuiCtx *ui);

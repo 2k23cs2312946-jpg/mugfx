@@ -260,6 +260,68 @@ void mui_set_layout(MuiCtx *ui, MuiId id, const MuiLayout *layout) {
     mui_dirty(ui, id.index, MUI_DIRTY_LAYOUT | MUI_DIRTY_PAINT);
 }
 
+void mui_set_size(MuiCtx *ui, MuiId id, float w, float h) {
+    if (!mui_slot_live(ui, id.index) || id.gen != ui->gen[id.index]) return;
+    MuiLayout *L = &ui->layout[id.index];
+    L->w = (!isnan(w) && w <= 0.0f) ? NAN : w;
+    L->h = (!isnan(h) && h <= 0.0f) ? NAN : h;
+    mui_dirty(ui, id.index, MUI_DIRTY_LAYOUT | MUI_DIRTY_PAINT);
+}
+
+void mui_set_min_size(MuiCtx *ui, MuiId id, float min_w, float min_h) {
+    if (!mui_slot_live(ui, id.index) || id.gen != ui->gen[id.index]) return;
+    MuiLayout *L = &ui->layout[id.index];
+    L->min_w = min_w > 0.0f ? min_w : 0.0f;
+    L->min_h = min_h > 0.0f ? min_h : 0.0f;
+    mui_dirty(ui, id.index, MUI_DIRTY_LAYOUT | MUI_DIRTY_PAINT);
+}
+
+void mui_set_padding(MuiCtx *ui, MuiId id, float top, float right, float bottom, float left) {
+    if (!mui_slot_live(ui, id.index) || id.gen != ui->gen[id.index]) return;
+    MuiLayout *L = &ui->layout[id.index];
+    L->padding[0] = top;
+    L->padding[1] = right;
+    L->padding[2] = bottom;
+    L->padding[3] = left;
+    mui_dirty(ui, id.index, MUI_DIRTY_LAYOUT | MUI_DIRTY_PAINT);
+}
+
+void mui_set_padding_hv(MuiCtx *ui, MuiId id, float horiz, float vert) {
+    mui_set_padding(ui, id, vert, horiz, vert, horiz);
+}
+
+void mui_set_gap(MuiCtx *ui, MuiId id, float gap) {
+    if (!mui_slot_live(ui, id.index) || id.gen != ui->gen[id.index]) return;
+    ui->layout[id.index].gap = gap > 0.0f ? gap : 0.0f;
+    mui_dirty(ui, id.index, MUI_DIRTY_LAYOUT | MUI_DIRTY_PAINT);
+}
+
+void mui_set_grow(MuiCtx *ui, MuiId id, float flex_grow) {
+    if (!mui_slot_live(ui, id.index) || id.gen != ui->gen[id.index]) return;
+    ui->layout[id.index].flex_grow = flex_grow > 0.0f ? flex_grow : 0.0f;
+    mui_dirty(ui, id.index, MUI_DIRTY_LAYOUT | MUI_DIRTY_PAINT);
+}
+
+void mui_set_align(MuiCtx *ui, MuiId id, uint8_t main_align, uint8_t cross_align) {
+    if (!mui_slot_live(ui, id.index) || id.gen != ui->gen[id.index]) return;
+    ui->layout[id.index].main_align = main_align;
+    ui->layout[id.index].cross_align = cross_align;
+    mui_dirty(ui, id.index, MUI_DIRTY_LAYOUT | MUI_DIRTY_PAINT);
+}
+
+void mui_set_fill_w(MuiCtx *ui, MuiId id) {
+    if (!mui_slot_live(ui, id.index) || id.gen != ui->gen[id.index]) return;
+    ui->layout[id.index].w = MUI_INF;
+    mui_dirty(ui, id.index, MUI_DIRTY_LAYOUT | MUI_DIRTY_PAINT);
+}
+
+void mui_set_hug(MuiCtx *ui, MuiId id) {
+    if (!mui_slot_live(ui, id.index) || id.gen != ui->gen[id.index]) return;
+    ui->layout[id.index].w = NAN;
+    ui->layout[id.index].h = NAN;
+    mui_dirty(ui, id.index, MUI_DIRTY_LAYOUT | MUI_DIRTY_PAINT);
+}
+
 void mui_set_visible(MuiCtx *ui, MuiId id, bool visible) {
     if (!mui_slot_live(ui, id.index) || id.gen != ui->gen[id.index]) return;
     uint32_t s = id.index;

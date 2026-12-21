@@ -73,6 +73,55 @@ MuiId mui_box(MuiCtx *ui, MuiId parent, const MuiLayout *layout) {
     return id;
 }
 
+MuiId mui_row(MuiCtx *ui, MuiId parent, float gap, uint8_t main_align, uint8_t cross_align) {
+    return mui_box(ui, parent, &(MuiLayout){
+        .mode = MUI_FLEX, .dir = MUI_ROW, .w = MUI_INF, .h = NAN, .gap = gap,
+        .main_align = main_align, .cross_align = cross_align,
+    });
+}
+
+MuiId mui_col(MuiCtx *ui, MuiId parent, float gap, uint8_t main_align, uint8_t cross_align) {
+    return mui_box(ui, parent, &(MuiLayout){
+        .mode = MUI_FLEX, .dir = MUI_COLUMN, .w = NAN, .h = NAN, .gap = gap,
+        .main_align = main_align, .cross_align = cross_align,
+    });
+}
+
+MuiId mui_spacer(MuiCtx *ui, MuiId parent) {
+    return mui_box(ui, parent, &(MuiLayout){
+        .w = NAN, .h = NAN, .flex_grow = 1.0f,
+    });
+}
+
+MuiId mui_gap_box(MuiCtx *ui, MuiId parent, float w, float h) {
+    return mui_box(ui, parent, &(MuiLayout){
+        .w = w, .h = h,
+    });
+}
+
+MuiId mui_center_box(MuiCtx *ui, MuiId parent) {
+    return mui_box(ui, parent, &(MuiLayout){
+        .mode = MUI_FLEX, .dir = MUI_COLUMN, .w = MUI_INF, .h = NAN,
+        .flex_grow = 1.0f, .main_align = MUI_ALIGN_CENTER, .cross_align = MUI_ALIGN_CENTER,
+    });
+}
+
+MuiId mui_modal_screen(MuiCtx *ui, MuiId parent, MuiColor scrim) {
+    MuiId id = mui_box(ui, parent, &(MuiLayout){
+        .mode = MUI_FLEX, .dir = MUI_COLUMN, .w = MUI_INF, .h = NAN,
+        .flex_grow = 1.0f, .main_align = MUI_ALIGN_CENTER, .cross_align = MUI_ALIGN_CENTER,
+        .padding = { 12.0f, 12.0f, 12.0f, 12.0f },
+    });
+    if (scrim.a) {
+        MuiStyle st = {0};
+        st.bg = scrim;
+        st.opacity = 1.0f;
+        mui_style(ui, id, &st);
+    }
+    mui_set_visible(ui, id, false);
+    return id;
+}
+
 /* ----------------------------------------------------- label & button --- */
 
 static const MuiWidgetClass label_class = {

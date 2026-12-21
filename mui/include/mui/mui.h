@@ -103,10 +103,30 @@ MuiId mui_node(MuiCtx *ui, MuiId parent, const struct MuiWidgetClass *cls);
 /* Plain container: class "box", flex column by default via MuiLayout. */
 MuiId mui_box(MuiCtx *ui, MuiId parent, const MuiLayout *layout);
 
+/* Ergonomic layout containers (no hand-computed wrapper rows or dummy spacers). */
+MuiId mui_row(MuiCtx *ui, MuiId parent, float gap, uint8_t main_align, uint8_t cross_align);
+MuiId mui_col(MuiCtx *ui, MuiId parent, float gap, uint8_t main_align, uint8_t cross_align);
+MuiId mui_spacer(MuiCtx *ui, MuiId parent);
+MuiId mui_gap_box(MuiCtx *ui, MuiId parent, float w, float h);
+MuiId mui_center_box(MuiCtx *ui, MuiId parent);
+MuiId mui_modal_screen(MuiCtx *ui, MuiId parent, MuiColor scrim);
+
 void mui_remove(MuiCtx *ui, MuiId id);          /* subtree removal */
 void mui_remove_all(MuiCtx *ui, MuiId parent);
 
 void mui_set_layout(MuiCtx *ui, MuiId id, const MuiLayout *layout);
+/* Partial layout mutators: update only the named fields and preserve the rest
+ * (e.g. resizing a button never wipes its default padding). Pass NAN to leave
+ * a dimension auto/hug, or MUI_INF to fill the parent axis. */
+void mui_set_size(MuiCtx *ui, MuiId id, float w, float h);
+void mui_set_min_size(MuiCtx *ui, MuiId id, float min_w, float min_h);
+void mui_set_padding(MuiCtx *ui, MuiId id, float top, float right, float bottom, float left);
+void mui_set_padding_hv(MuiCtx *ui, MuiId id, float horiz, float vert);
+void mui_set_gap(MuiCtx *ui, MuiId id, float gap);
+void mui_set_grow(MuiCtx *ui, MuiId id, float flex_grow);
+void mui_set_align(MuiCtx *ui, MuiId id, uint8_t main_align, uint8_t cross_align);
+void mui_set_fill_w(MuiCtx *ui, MuiId id);
+void mui_set_hug(MuiCtx *ui, MuiId id);
 void mui_set_visible(MuiCtx *ui, MuiId id, bool visible);
 void mui_set_flags(MuiCtx *ui, MuiId id, uint32_t flags_set, uint32_t flags_clr);
 void mui_set_state(MuiCtx *ui, MuiId id, uint32_t set, uint32_t clr); /* MUI_STATE_* */

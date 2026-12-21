@@ -17,10 +17,10 @@ static bool vis(const MuiCtx *ui, uint32_t s) {
     return (ui->flags[s] & MUI_FLAG_VISIBLE) != 0;
 }
 
-static float padding_sum(const MuiLayout *l, int axis) {
+static float padding_sum(const MuiCtx *ui, uint32_t s, int axis) {
     /* CSS order: top, right, bottom, left */
-    return axis == 0 ? l->padding[1] + l->padding[3]
-                     : l->padding[0] + l->padding[2];
+    return axis == 0 ? mui_node_pad(ui, s, 1) + mui_node_pad(ui, s, 3)
+                     : mui_node_pad(ui, s, 0) + mui_node_pad(ui, s, 2);
 }
 
 static float resolve_dim(float spec, float want, float avail) {
@@ -49,7 +49,7 @@ void mui_measure_node(MuiCtx *ui, uint32_t s, const MuiConstraints *in) {
         ui->mc[s].min_h == in->min_h && ui->mc[s].max_h == in->max_h)
         return;
 
-    float pad_x = padding_sum(L, 0), pad_y = padding_sum(L, 1);
+    float pad_x = padding_sum(ui, s, 0), pad_y = padding_sum(ui, s, 1);
     float own_w = (!isnan(L->w) && L->w < MUI_DP_INF * 0.5f) ? L->w : in->max_w;
     float own_h = (!isnan(L->h) && L->h < MUI_DP_INF * 0.5f) ? L->h : in->max_h;
     if (L->max_w > 0 && L->max_w < own_w) own_w = L->max_w;
@@ -260,11 +260,10 @@ void mui_measure_node(MuiCtx *ui, uint32_t s, const MuiConstraints *in) {
 typedef struct ContentRect { float x, y, w, h; } ContentRect;
 
 static ContentRect content_of(const MuiCtx *ui, uint32_t s) {
-    const MuiLayout *L = &ui->layout[s];
-    ContentRect r = { ui->box_x[s] + L->padding[3],
-                      ui->box_y[s] + L->padding[0],
-                      ui->box_w[s] - padding_sum(L, 0),
-                      ui->box_h[s] - padding_sum(L, 1) };
+    ContentRect r = { ui->box_x[s] + mui_node_pad(ui, s, 3),
+                      ui->box_y[s] + mui_node_pad(ui, s, 0),
+                      ui->box_w[s] - padding_sum(ui, s, 0),
+                      ui->box_h[s] - padding_sum(ui, s, 1) };
     if (r.w < 0) r.w = 0;
     if (r.h < 0) r.h = 0;
     if (s == ui->root_id.index) {
@@ -409,12 +408,17 @@ static void arrange_flex(MuiCtx *ui, uint32_t p, ContentRect c) {
                         if (jcross > cross_avail) jcross = cross_avail;
                     }
                     jc = cross_pos;
-                } else if (!row && isnan(CL->w) && CL->flex_grow > 0 && cross_avail > jcross) {
-                    /* column child with flex_grow stretches horizontally too */
+                } else if (!row && isnan(CL->w) && CL->flex_grow > 0 && ui->first_child[cc] && cross_avail > jcross) {
+                    /* column container child with flex_grow stretches horizontally */
                     jcross = cross_avail;
                 } else if (row && isnan(CL->h) && (ui->flags[cc] & (MUI_FLAG_SCROLL | MUI_FLAG_SCROLL_Y))) {
                     /* scrollable child in a row stretches vertically */
                     jcross = cross_avail;
+                } else if (L->cross_align == MUI_ALIGN_CENTER) {
+                    /* center each individual child within the line, not just the line box */
+                    jc = cross_pos + (line_cross - jcross) * 0.5f;
+                } else if (L->cross_align == MUI_ALIGN_END) {
+                    jc = cross_pos + (line_cross - jcross);
                 }
                 if (row)
                     set_box(ui, cc, cur2, jc, jm, jcross);

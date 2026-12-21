@@ -914,12 +914,37 @@ static void paint_text(MuiCtx *ui, uint32_t s, const MuiRect *box,
         ui->text_len[s], ui->text_gen[s]);
     if (!run || !run->glyph_count) return;
 
-    MuiLayout *L = &ui->layout[s];
-    float pad_l = L->padding[3] * scale, pad_r = L->padding[1] * scale;
-    float pad_t = L->padding[0] * scale, pad_b = L->padding[2] * scale;
+    float pad_l = mui_node_pad(ui, s, 3) * scale;
+    float pad_r = mui_node_pad(ui, s, 1) * scale;
+    float pad_t = mui_node_pad(ui, s, 0) * scale;
+    float pad_b = mui_node_pad(ui, s, 2) * scale;
     float avail_px = box->w - pad_l - pad_r;
     if (avail_px < 1.0f) avail_px = 1.0f;
     float avail_dp = avail_px / scale;
+
+    /* Auto shrink-to-fit for single-line text inside fixed-width widgets
+     * (buttons, tabs, chips, pills) so labels never clip or slam into borders. */
+    const MuiLayout *L = &ui->layout[s];
+    if (!ui->first_child[s] && !isnan(L->w) && L->w < MUI_INF * 0.5f &&
+        avail_dp > 4.0f && !memchr(ui->text_ptr[s], '\n', ui->text_len[s])) {
+        float nat_w = 0.0f;
+        for (uint32_t g = 0; g < run->glyph_count; ++g)
+            nat_w += run->glyphs[g].advance;
+        if (nat_w > avail_dp && nat_w > 0.0f) {
+            float fit = avail_dp / nat_w;
+            if (fit < 0.55f) fit = 0.55f;
+            float fit_dp = size_dp * fit;
+            const MuiShapedRun *r2 = mui_text_shape(
+                ui, st->type.font, fit_dp, st->type.weight, ui->text_ptr[s],
+                ui->text_len[s], ui->text_gen[s]);
+            if (r2 && r2->glyph_count) {
+                run = r2;
+                size_dp = fit_dp;
+                size_px = size_dp * scale;
+                line_h_px = size_dp * line_mult * scale;
+            }
+        }
+    }
 
     uint32_t lines = 1;
     const uint32_t *starts = mui_text_lines(ui, run, avail_dp, &lines);
@@ -930,8 +955,12 @@ static void paint_text(MuiCtx *ui, uint32_t s, const MuiRect *box,
     float inner_h = box->h - pad_t - pad_b;
     float total_h = (float)lines * line_h_px;
     float y = box->y + pad_t;
-    if (inner_h > total_h)
+    if (inner_h > total_h) {
         y += (inner_h - total_h) * 0.5f;
+    } else {
+        float bw_px = (st->border_width > 0.0f ? st->border_width : 0.0f) * scale;
+        y = box->y + bw_px + (box->h - 2.0f * bw_px - total_h) * 0.5f;
+    }
 
     for (uint32_t li = 0; li < lines; ++li) {
         uint32_t a = starts ? starts[li] : 0;
