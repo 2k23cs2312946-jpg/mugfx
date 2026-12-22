@@ -142,9 +142,9 @@ static void test_accumulator_and_replay(void) {
     memset(&in, 0, sizeof(in));
     in.move_xz[0] = 0.8f;
     in.move_xz[1] = -0.3f;
-    in.target_weather = KV_WEATHER_RAIN;
+    in.override_weather = KV_WEATHER_RAIN;
     in.weather_intensity = 0.6f;
-    in.vitality = 0.75f;
+    in.vitality_override = 0.75f;
 
     uint32_t clamped = step_app(&a, &in, 0.5f);
     check_cond(clamped == KV_MAX_STEPS, "accumulator clamps large dt to 4 steps");
